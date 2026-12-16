@@ -1,0 +1,3221 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#06070f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="description"
+    content="A 202612 WGSL cloth simulation with real-time photon bounce lighting by Oguz @mehmetoguzderin.">
+  <link rel="icon"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop stop-color='%236ee7ff'/%3E%3Cstop offset='.5' stop-color='%237c8cff'/%3E%3Cstop offset='1' stop-color='%23ff6aa9'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%23090c18'/%3E%3Cpath d='M14 18c12 8 24 8 36 0v28c-12 8-24 8-36 0z' fill='url(%23g)'/%3E%3Cpath d='M14 30c12 8 24 8 36 0M14 40c12 8 24 8 36 0M26 22v28M38 22v28' stroke='%23090c18' stroke-opacity='.35' stroke-width='1.5' fill='none'/%3E%3C/svg%3E">
+  <title>WGSL Cloth with Photon Bounce 202612</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #eef2ff;
+      --muted: rgba(222, 230, 255, 0.70);
+      --glass: rgba(11, 14, 28, 0.52);
+      --stroke: rgba(174, 198, 255, 0.17);
+      --cyan: #8cecff;
+      --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", system-ui, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: #06070f;
+    }
+
+    body {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100vh;
+      height: 100dvh;
+      color: var(--ink);
+      font-family: var(--sans);
+      overscroll-behavior: none;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    #gpu {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      outline: none;
+      touch-action: none;
+      cursor: grab;
+      -webkit-user-drag: none;
+    }
+
+    #gpu.dragging {
+      cursor: grabbing;
+    }
+
+    .hud {
+      position: absolute;
+      inset: 0;
+      z-index: 3;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding-top: calc(14px + env(safe-area-inset-top, 0px));
+      padding-right: calc(16px + env(safe-area-inset-right, 0px));
+      padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+      padding-left: calc(16px + env(safe-area-inset-left, 0px));
+      opacity: 0;
+      transition: opacity 0.5s ease 0.08s;
+    }
+
+    body.ready .hud {
+      opacity: 1;
+    }
+
+    body.hud-off .hud {
+      display: none;
+    }
+
+    .top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+    }
+
+    .bottom {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 14px;
+    }
+
+    .glass {
+      background: linear-gradient(180deg, rgba(26, 32, 58, 0.58), rgba(10, 12, 24, 0.46));
+      border: 1px solid var(--stroke);
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+      -webkit-backdrop-filter: blur(18px) saturate(140%);
+      backdrop-filter: blur(18px) saturate(140%);
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      height: 38px;
+      padding: 0 14px 0 12px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .orb {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      flex: none;
+      background: linear-gradient(135deg, #6ee7ff, #7c8cff 46%, #ff6aa9);
+      box-shadow: 0 0 14px rgba(110, 231, 255, 0.65), 0 0 6px rgba(255, 106, 169, 0.5);
+    }
+
+    .brand .name {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: rgba(240, 245, 255, 0.95);
+    }
+
+    .brand .sep {
+      width: 1px;
+      height: 13px;
+      background: var(--stroke);
+    }
+
+    .brand .sub {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+
+    .stats {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      height: 38px;
+      padding: 0 13px;
+      border-radius: 999px;
+      white-space: nowrap;
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stats b {
+      font-weight: 600;
+      color: var(--ink);
+      font-size: 12px;
+    }
+
+    .stats .stat {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 5px;
+    }
+
+    .stats .vsep {
+      width: 1px;
+      height: 13px;
+      background: var(--stroke);
+    }
+
+    body.no-ts .stat-gpu,
+    body.no-ts .vsep {
+      display: none;
+    }
+
+    .controls {
+      display: flex;
+      gap: 9px;
+      pointer-events: auto;
+      flex: none;
+    }
+
+    .ctl {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 46px;
+      height: 46px;
+      padding: 0;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      color: rgba(236, 242, 255, 0.94);
+      cursor: pointer;
+      touch-action: manipulation;
+      outline: none;
+      transition: transform 0.14s ease, background 0.18s ease, border-color 0.18s ease, opacity 0.2s ease, color 0.18s ease;
+    }
+
+    .ctl svg {
+      width: 19px;
+      height: 19px;
+      display: block;
+    }
+
+    .ctl:hover {
+      border-color: rgba(170, 205, 255, 0.34);
+      background: linear-gradient(180deg, rgba(38, 48, 88, 0.66), rgba(14, 18, 38, 0.56));
+    }
+
+    .ctl:active {
+      transform: scale(0.92);
+    }
+
+    .ctl:focus-visible {
+      box-shadow: 0 0 0 2px rgba(6, 7, 15, 0.9), 0 0 0 4px rgba(110, 231, 255, 0.75);
+    }
+
+    body:not(.ready) .controls {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .ctl svg.ico-play {
+      display: none;
+    }
+
+    body.paused .ctl svg.ico-pause {
+      display: none;
+    }
+
+    body.paused .ctl svg.ico-play {
+      display: block;
+    }
+
+    body.paused .ctl-pause {
+      color: #9df2ff;
+      border-color: rgba(110, 231, 255, 0.42);
+    }
+
+    .ctl-bounce {
+      color: rgba(190, 202, 235, 0.55);
+    }
+
+    .ctl-bounce.on {
+      color: #ffe9c9;
+      border-color: rgba(255, 196, 128, 0.42);
+      background: linear-gradient(180deg, rgba(86, 58, 38, 0.62), rgba(28, 19, 18, 0.56));
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 18px rgba(255, 160, 90, 0.16);
+    }
+
+    .ctl-bounce.on:hover {
+      border-color: rgba(255, 206, 148, 0.62);
+    }
+
+    .hint {
+      max-width: calc(100% - 172px);
+      padding: 9px 13px;
+      border-radius: 14px;
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--muted);
+      pointer-events: none;
+    }
+
+    .hint .hint-touch {
+      display: none;
+    }
+
+    body.touch .hint .hint-touch {
+      display: inline;
+    }
+
+    body.touch .hint .hint-mouse {
+      display: none;
+    }
+
+    .hint kbd {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: rgba(235, 242, 255, 0.86);
+      padding: 1px 5px;
+      border-radius: 5px;
+      border: 1px solid var(--stroke);
+      background: rgba(255, 255, 255, 0.05);
+    }
+
+    #veil {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background:
+        radial-gradient(90% 70% at 50% 36%, rgba(62, 46, 82, 0.62), rgba(6, 7, 15, 0) 66%),
+        linear-gradient(180deg, #0b0c18 0%, #06070f 100%);
+      transition: opacity 0.55s ease, visibility 0.55s ease;
+    }
+
+    #veil.hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    .veil-card {
+      width: min(370px, 86vw);
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      padding: 0 6px;
+    }
+
+    .veil-mark {
+      width: 42px;
+      height: 42px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, #6ee7ff, #7c8cff 46%, #ffb27a);
+      box-shadow: 0 0 34px rgba(140, 150, 255, 0.42);
+      animation: breathe 2.2s ease-in-out infinite;
+    }
+
+    #veil.error .veil-mark {
+      animation: none;
+      filter: saturate(0.55);
+      opacity: 0.8;
+    }
+
+    @keyframes breathe {
+
+      0%,
+      100% {
+        transform: scale(1);
+        opacity: 0.86;
+      }
+
+      50% {
+        transform: scale(1.06);
+        opacity: 1;
+      }
+    }
+
+    .veil-title {
+      font-family: var(--mono);
+      font-size: 12px;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: rgba(240, 245, 255, 0.94);
+      font-weight: 600;
+    }
+
+    .veil-msg {
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--muted);
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+
+    #veil.error .veil-title {
+      color: #ffd0dc;
+    }
+
+    @media (max-width: 600px) {
+      .bottom {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+      }
+
+      .hint {
+        max-width: 100%;
+        align-self: flex-start;
+        font-size: 11.5px;
+        padding: 8px 11px;
+      }
+
+      .controls {
+        align-self: flex-end;
+      }
+
+      .brand {
+        padding: 0 12px 0 11px;
+        gap: 8px;
+      }
+
+      .brand .sub,
+      .brand .sep {
+        display: none;
+      }
+
+      .stats {
+        gap: 8px;
+        padding: 0 11px;
+      }
+    }
+
+    @media (max-width: 360px) {
+      .brand .name {
+        letter-spacing: 0.11em;
+      }
+
+      .stats {
+        font-size: 10.5px;
+        gap: 7px;
+        padding: 0 9px;
+      }
+
+      .ctl {
+        width: 44px;
+        height: 44px;
+      }
+
+      .controls {
+        gap: 7px;
+      }
+
+      .hint {
+        font-size: 11px;
+        padding: 7px 10px;
+      }
+    }
+
+    @media (max-height: 460px) and (orientation: landscape) {
+      .hud {
+        padding-top: calc(10px + env(safe-area-inset-top, 0px));
+        padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+      }
+
+      .hint {
+        padding: 6px 10px;
+        font-size: 11px;
+      }
+
+      .ctl {
+        width: 42px;
+        height: 42px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .veil-mark {
+        animation: none;
+      }
+
+      .hud,
+      #veil {
+        transition-duration: 0.01s;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <canvas id="gpu"
+    aria-label="Interactive cloth scene with real-time photon bounce lighting. Drag the cloth with one or more fingers; pinch empty space to orbit and zoom."></canvas>
+
+  <div class="hud" id="hud">
+    <div class="top">
+      <div class="brand glass">
+        <span class="orb" aria-hidden="true"></span>
+        <span class="name">WGSL Cloth 202612</span>
+        <span class="sep" aria-hidden="true"></span>
+        <span class="sub">Oguz @mehmetoguzderin</span>
+      </div>
+      <div class="stats glass" aria-hidden="true">
+        <span class="stat"><b id="statFps">—</b><span>fps</span></span>
+        <span class="vsep"></span>
+        <span class="stat stat-gpu"><b id="statMs">—</b><span>ms gpu</span></span>
+      </div>
+    </div>
+    <div class="bottom">
+      <div class="hint glass">
+        <span class="hint-mouse">Drag cloth · drag background to orbit · scroll to zoom · <kbd>G</kbd> bounce ·
+          <kbd>Space</kbd> pause · <kbd>R</kbd> reset</span>
+        <span class="hint-touch">Drag cloth with multiple fingers · pinch the background to orbit and zoom</span>
+      </div>
+      <div class="controls" role="group" aria-label="Scene controls">
+        <button class="ctl ctl-bounce glass on" id="btnBounce" type="button" aria-label="Disable photon bounce"
+          aria-pressed="true" title="Photon bounce (G)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+            aria-hidden="true">
+            <circle cx="12" cy="12" r="3.3" fill="currentColor" stroke="none" />
+            <path
+              d="M12 2.9v2.4M12 18.7v2.4M2.9 12h2.4M18.7 12h2.4M5.6 5.6l1.7 1.7M16.7 16.7l1.7 1.7M18.4 5.6l-1.7 1.7M7.3 16.7l-1.7 1.7" />
+          </svg>
+        </button>
+        <button class="ctl ctl-pause glass" id="btnPause" type="button" aria-label="Pause simulation"
+          title="Pause (Space)">
+          <svg class="ico-pause" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="6" y="5" width="4.2" height="14" rx="1.3" fill="currentColor" />
+            <rect x="13.8" y="5" width="4.2" height="14" rx="1.3" fill="currentColor" />
+          </svg>
+          <svg class="ico-play" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l11-6.8a.8.8 0 0 0 0-1.4l-11-6.8A.8.8 0 0 0 8 5.2z"
+              fill="currentColor" />
+          </svg>
+        </button>
+        <button class="ctl ctl-reset glass" id="btnReset" type="button" aria-label="Reset cloth, camera and lighting"
+          title="Reset (R)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"
+            stroke-linejoin="round" aria-hidden="true">
+            <path d="M4.6 12a7.4 7.4 0 1 0 2.3-5.3" />
+            <path d="M4.4 4.6v4.2h4.2" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div id="veil" role="status" aria-live="polite">
+    <div class="veil-card">
+      <div class="veil-mark" aria-hidden="true"></div>
+      <div class="veil-title" id="veilTitle">Lighting the studio</div>
+      <p class="veil-msg" id="veilMsg">Compiling WGSL and warming the photon cache…</p>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      // ---------------------------------------------------------------------------
+      // Config & URL tuning / benchmark hooks
+      // ---------------------------------------------------------------------------
+      const qs = new URLSearchParams(location.search);
+      const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+      const intParam = (name, def, lo, hi) => {
+        const v = Number.parseInt(qs.get(name) ?? '', 10);
+        return Number.isFinite(v) ? clamp(v, lo, hi) : def;
+      };
+      const floatParam = (name, def, lo, hi) => {
+        const v = Number.parseFloat(qs.get(name) ?? '');
+        return Number.isFinite(v) ? clamp(v, lo, hi) : def;
+      };
+      const WG_CHOICES = [32, 64, 128, 256];
+      const wgParam = intParam('wg', 128, 32, 256);
+      const bootW = Math.max(1, window.innerWidth || 1);
+      const bootH = Math.max(1, window.innerHeight || 1);
+      const portraitBoot = (bootW / bootH) < 0.82;
+
+      const CONFIG = Object.freeze({
+        cols: intParam('cols', portraitBoot ? 32 : 40, 12, 88),
+        rows: intParam('rows', portraitBoot ? 32 : 26, 8, 64),
+        iterations: intParam('iter', 3, 1, 16),
+        workgroup: WG_CHOICES.includes(wgParam) ? wgParam : 128,
+        relax: floatParam('relax', 1.2, 0.2, 2.0),
+        norm: qs.get('norm') === 'count' ? 'count' : 'sumk',
+        wind: floatParam('wind', 10, 0, 60),
+        gravity: floatParam('gravity', -8, -30, 0),
+        bend: floatParam('bend', 0.15, 0, 1),
+        shear: floatParam('shear', 0.7, 0, 1),
+        damping: floatParam('damping', 0.35, 0, 5),
+        dprCap: floatParam('dpr', 2, 1, 3),
+        bounce: qs.get('gi') !== '0',
+        giGain: floatParam('gigain', 1.25, 0.0, 3.0),
+        photonGain: floatParam('pgain', 10.5, 0.0, 24.0),
+        probeGain: floatParam('prgain', 0.40, 0.0, 4.0),
+        fpsCap: floatParam('fpscap', 60, 0, 240),
+        quality: qs.get('q') || 'auto',
+        qscale: floatParam('qscale', 0, 0.4, 1.0),
+        giEvery: intParam('gievery', 1, 1, 3),
+        hud: qs.get('hud') !== '0',
+        mirror: qs.get('mirror') !== '0',
+        srgb: qs.get('srgb') !== '0',
+        testDt: floatParam('dt', 0, 0, 0.2),
+        ts: qs.get('ts') !== '0',
+      });
+
+      // ---------------------------------------------------------------------------
+      // Constants
+      // ---------------------------------------------------------------------------
+      const MAX_DT = 0.05;
+      const TARGET_SUB = 1 / 120;
+      const MAX_SUBSTEPS = 6;
+      const FOV = 38 * Math.PI / 180;
+      const CLOTH_WIDTH = 3.2;
+      const MAX_NEIGHBORS = 12;
+      const ATLAS_W = 256, ATLAS_H = 64, TILES_X = 32, TILES_Y = 8, TILE_PX = 8, DYN_TILE_MASK = 8;
+      const SHADOW_SIZE = 1024;
+      const ROOM_HALF_W = 3.6;
+      const WALL_Z = -2.4;
+      const FLOOR_DEPTH = 7.4;
+      const PROBE_NX = 5, PROBE_NY = 3, PROBE_NZ = 2, PROBE_COUNT = PROBE_NX * PROBE_NY * PROBE_NZ;
+      const PROBE_SAMPLES = 60;
+      const PHOTON_SAMPLES = 4;
+
+      const KEY_DIR = norm3([-0.50, 0.80, 0.62]);
+      const KEY_COLOR = [4.6, 4.5, 4.32];
+      const FILL_DIR = norm3([0.68, 0.05, 0.55]);
+      const FILL_COLOR = [0.66, 0.72, 0.94];
+
+      function norm3(a) {
+        const l = Math.hypot(a[0], a[1], a[2]) || 1;
+        return [a[0] / l, a[1] / l, a[2] / l];
+      }
+
+      // ---------------------------------------------------------------------------
+      // DOM
+      // ---------------------------------------------------------------------------
+      const canvas = document.getElementById('gpu');
+      const veil = document.getElementById('veil');
+      const veilTitle = document.getElementById('veilTitle');
+      const veilMsg = document.getElementById('veilMsg');
+      const btnBounce = document.getElementById('btnBounce');
+      const btnPause = document.getElementById('btnPause');
+      const btnReset = document.getElementById('btnReset');
+      const statFps = document.getElementById('statFps');
+      const statMs = document.getElementById('statMs');
+      if (!CONFIG.hud) document.body.classList.add('hud-off');
+      if (matchMedia('(hover: none), (pointer: coarse)').matches) document.body.classList.add('touch');
+      if (!CONFIG.bounce) document.body.classList.add('gi-off');
+
+      function showFatal(title, detail) {
+        veil.classList.remove('hidden');
+        veil.classList.add('error');
+        veilTitle.textContent = title;
+        veilMsg.textContent = detail;
+        console.error('[cloth] ' + title + ': ' + detail);
+      }
+
+      // ---------------------------------------------------------------------------
+      // Math helpers (column-major mat4, WebGPU clip z 0..1)
+      // ---------------------------------------------------------------------------
+      const v3 = {
+        sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+        dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+        cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+        norm: norm3,
+      };
+
+      function mat4Perspective(fovY, aspect, near, far) {
+        const f = 1 / Math.tan(fovY / 2);
+        const nf = 1 / (near - far);
+        return new Float32Array([
+          f / aspect, 0, 0, 0,
+          0, f, 0, 0,
+          0, 0, far * nf, -1,
+          0, 0, far * near * nf, 0,
+        ]);
+      }
+
+      function mat4LookAt(eye, center, up) {
+        const z = norm3(v3.sub(eye, center));
+        const x = norm3(v3.cross(up, z));
+        const y = v3.cross(z, x);
+        return new Float32Array([
+          x[0], y[0], z[0], 0,
+          x[1], y[1], z[1], 0,
+          x[2], y[2], z[2], 0,
+          -v3.dot(x, eye), -v3.dot(y, eye), -v3.dot(z, eye), 1,
+        ]);
+      }
+
+      function mat4Mul(a, b) {
+        const o = new Float32Array(16);
+        for (let c = 0; c < 4; c++) {
+          for (let r = 0; r < 4; r++) {
+            o[c * 4 + r] =
+              a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] +
+              a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+          }
+        }
+        return o;
+      }
+
+      function buildLightVP(grid, floorY, keyDir) {
+        const half = Math.max(5.2, grid.height * 0.5 + 3.4);
+        const center = [0, floorY + grid.height * 0.55, WALL_Z * 0.35];
+        const eye = [center[0] + keyDir[0] * 12, center[1] + keyDir[1] * 12, center[2] + keyDir[2] * 12];
+        const view = mat4LookAt(eye, center, [0, 1, 0]);
+        const near = 0.1, far = 30;
+        const ortho = new Float32Array([
+          1 / half, 0, 0, 0,
+          0, 1 / half, 0, 0,
+          0, 0, 1 / (near - far), 0,
+          0, 0, near / (near - far), 1,
+        ]);
+        return mat4Mul(ortho, view);
+      }
+
+      // ---------------------------------------------------------------------------
+      // Procedural cloth grid + link lists (16-byte aligned Link structs)
+      // ---------------------------------------------------------------------------
+      function buildGrid(cfg) {
+        const cols = cfg.cols, rows = cfg.rows;
+        const cols1 = cols + 1, rows1 = rows + 1;
+        const N = cols1 * rows1;
+        const cellCount = cols * rows;
+        const cell = CLOTH_WIDTH / cols;
+        const width = CLOTH_WIDTH;
+        const height = rows * cell;
+
+        const restPos = new Float32Array(N * 4);
+        const invMass = new Float32Array(N);
+        const pinned = new Uint8Array(N);
+        for (let r = 0; r < rows1; r++) {
+          for (let c = 0; c < cols1; c++) {
+            const i = r * cols1 + c;
+            const x = (c / cols - 0.5) * width;
+            const y = (0.5 - r / rows) * height;
+            const free = r === 0 ? 0 : 1;
+            restPos[i * 4] = x; restPos[i * 4 + 1] = y; restPos[i * 4 + 2] = 0; restPos[i * 4 + 3] = free;
+            invMass[i] = free;
+            pinned[i] = r === 0 ? 1 : 0;
+          }
+        }
+
+        const linkBytes = N * MAX_NEIGHBORS * 16;
+        const links = new ArrayBuffer(linkBytes);
+        const dv = new DataView(links);
+        const offsets = [
+          [-1, 0, 1], [1, 0, 1], [0, 1, 1], [0, -1, 1],
+          [-1, -1, cfg.shear], [1, -1, cfg.shear], [-1, 1, cfg.shear], [1, 1, cfg.shear],
+          [-2, 0, cfg.bend], [2, 0, cfg.bend], [0, 2, cfg.bend], [0, -2, cfg.bend],
+        ];
+        for (let r = 1; r < rows1; r++) {
+          for (let c = 0; c < cols1; c++) {
+            const i = r * cols1 + c;
+            let slot = 0;
+            for (const [dc, dr, stiff] of offsets) {
+              const nc = c + dc, nr = r + dr;
+              if (nc < 0 || nc > cols || nr < 0 || nr > rows) continue;
+              const j = nr * cols1 + nc;
+              const off = (slot * N + i) * 16;
+              dv.setUint32(off, j, true);
+              dv.setFloat32(off + 4, Math.hypot(dc, dr) * cell, true);
+              dv.setFloat32(off + 8, stiff * (pinned[j] ? 1.0 : 0.5), true);
+              dv.setFloat32(off + 12, 0, true);
+              slot++;
+            }
+          }
+        }
+
+        const indices = new Uint32Array(cellCount * 6);
+        let p = 0;
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const tl = r * cols1 + c, tr = tl + 1, bl = tl + cols1, br = bl + 1;
+            indices[p++] = tl; indices[p++] = bl; indices[p++] = tr;
+            indices[p++] = tr; indices[p++] = bl; indices[p++] = br;
+          }
+        }
+
+        // Coarse, evenly spread cells used for irradiance probes (static list).
+        const probeCells = new Uint32Array(PROBE_SAMPLES);
+        let pk = 0;
+        for (let sy = 0; sy < 6; sy++) {
+          for (let sx = 0; sx < 10; sx++) {
+            const r = Math.min(rows - 1, Math.floor(((sy + 0.5) / 6) * rows));
+            const c = Math.min(cols - 1, Math.floor(((sx + 0.5) / 10) * cols));
+            probeCells[pk++] = r * cols1 + c;
+          }
+        }
+
+        return { cols, rows, cols1, rows1, N, cellCount, cell, width, height, restPos, invMass, pinned, links, linkBytes, indices, probeCells };
+      }
+
+      function buildRoom(grid) {
+        const halfW = ROOM_HALF_W;
+        const wallZ = WALL_Z;
+        const floorDepth = FLOOR_DEPTH;
+        const floorY = -grid.height * 0.5 - 0.45;
+        const wallHeight = grid.height + 3.2;
+        const probeMin = [-2.2, floorY + 0.06, -2.2];
+        const probeMax = [2.2, grid.height * 0.5 + 0.95, 1.1];
+        return {
+          halfW, wallZ, floorY, floorDepth, wallHeight,
+          probeMin,
+          probeSize: [probeMax[0] - probeMin[0], probeMax[1] - probeMin[1], probeMax[2] - probeMin[2]],
+        };
+      }
+
+      // ---------------------------------------------------------------------------
+      // Shared WGSL Params (must match writeUniforms layout)
+      // ---------------------------------------------------------------------------
+      const PARAMS_WGSL = `
+struct Params {
+  viewProj: mat4x4<f32>,
+  lightVP: mat4x4<f32>,
+  camPosTime: vec4<f32>,
+  sim: vec4<f32>,
+  grid: vec4<f32>,
+  misc: vec4<f32>,
+  keyLight: vec4<f32>,
+  keyColor: vec4<f32>,
+  fillLight: vec4<f32>,
+  fillColor: vec4<f32>,
+  room: vec4<f32>,
+  recv: vec4<f32>,
+  lightmap: vec4<f32>,
+  gi: vec4<f32>,
+  probe: vec4<f32>,
+  probeMin: vec4<f32>,
+  probeSize: vec4<f32>,
+};
+`;
+
+      // ---------------------------------------------------------------------------
+      // WGSL: cloth integration, Jacobi projection, fused commit, dirty-tile hashing
+      // ---------------------------------------------------------------------------
+      function simWGSL(wg) {
+        const normLoop = CONFIG.norm === 'sumk' ? `
+  var ksum = 0.0;
+  for (var s = 0u; s < ${MAX_NEIGHBORS}u; s = s + 1u) {
+    let c = links[s * n + i];
+    if (c.k > 0.0) {
+      ksum = ksum + c.k;
+      let pj = buf3[c.j].xyz;
+      let d = pi.xyz - pj;
+      let d2 = dot(d, d);
+      if (d2 > 1e-12) {
+        let invLen = inverseSqrt(d2);
+        let f = c.k * (1.0 - c.rest * invLen);
+        sum = sum + d * f;
+      }
+    }
+  }
+  let corr = sum * (P.misc.z / max(ksum, 1e-3));` : `
+  var cnt = 0.0;
+  for (var s = 0u; s < ${MAX_NEIGHBORS}u; s = s + 1u) {
+    let c = links[s * n + i];
+    if (c.k > 0.0) {
+      let pj = buf3[c.j].xyz;
+      let d = pi.xyz - pj;
+      let d2 = dot(d, d);
+      if (d2 > 1e-12) {
+        let invLen = inverseSqrt(d2);
+        let f = c.k * (1.0 - c.rest * invLen);
+        sum = sum + d * f;
+        cnt = cnt + 1.0;
+      }
+    }
+  }
+  let corr = sum * (P.misc.z / max(cnt, 1.0));`;
+        return `
+${PARAMS_WGSL}
+struct Link {
+  j: u32,
+  rest: f32,
+  k: f32,
+  pad: f32,
+};
+struct CellState {
+  hash: u32,
+  prevX: f32,
+  prevY: f32,
+  prevZ: f32,
+  prevW: f32,
+  pad0: u32,
+  pad1: u32,
+  pad2: u32,
+};
+struct GiState {
+  mask: array<atomic<u32>, ${DYN_TILE_MASK}>,
+  counters: array<atomic<u32>, 4>,
+  cells: array<CellState>,
+};
+@group(0) @binding(0) var<uniform> P: Params;
+@group(0) @binding(1) var<storage, read_write> pos: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> vel: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> buf3: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> buf4: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read> grabs: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read> links: array<Link>;
+@group(0) @binding(7) var<storage, read_write> giState: GiState;
+
+@compute @workgroup_size(${wg})
+fn integrate(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  if (i >= arrayLength(&buf3)) { return; }
+  let p = pos[i];
+  if (p.w == 0.0) {
+    buf3[i] = p;
+    vel[i] = vec4<f32>(0.0);
+    return;
+  }
+  let h = P.sim.x;
+  let t = P.camPosTime.w;
+  let gravity = P.sim.y;
+  let wind = P.sim.z;
+  let damp = P.sim.w;
+  let x = p.x;
+  let y = p.y;
+  let gust = 0.62 + 0.38 * sin(t * 0.55 + 0.7) * sin(t * 0.23 + 1.3);
+  let wave = sin(t * 2.1 + x * 2.4 + y * 1.6) + 0.5 * sin(t * 3.4 - x * 3.7 + y * 4.2);
+  let side = sin(t * 0.8 + y * 2.7 + 0.4);
+  let ax = wind * (0.45 * side + 0.20 * gust);
+  let ay = gravity + wind * 0.10 * sin(t * 1.3 + x * 2.0);
+  let az = -wind * (0.50 * gust + 0.55 * wave);
+  let acc = vec3<f32>(ax, ay, az);
+  var v = vel[i].xyz * exp(-damp * h) + acc * h;
+  let speed = length(v);
+  if (speed > 28.0) { v = v * (28.0 / speed); }
+  vel[i] = vec4<f32>(v, 0.0);
+  buf3[i] = vec4<f32>(p.xyz + v * h, p.w);
+}
+
+fn projectVertex(i: u32, n: u32) -> vec4<f32> {
+  let pi = buf3[i];
+  if (pi.w == 0.0) { return pi; }
+  let g = grabs[i];
+  if (g.w > 0.5) { return vec4<f32>(g.x, g.y, g.z, pi.w); }
+  var sum = vec3<f32>(0.0);
+${normLoop}
+  return vec4<f32>(pi.xyz - corr, pi.w);
+}
+
+@compute @workgroup_size(${wg})
+fn solve(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  let n = arrayLength(&buf3);
+  if (i >= n) { return; }
+  buf4[i] = projectVertex(i, n);
+}
+
+@compute @workgroup_size(${wg})
+fn solveCommit(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  let n = arrayLength(&buf3);
+  if (i >= n) { return; }
+  let oldP = pos[i];
+  let fin = projectVertex(i, n);
+  if (oldP.w == 0.0) {
+    pos[i] = vec4<f32>(oldP.xyz, 0.0);
+    vel[i] = vec4<f32>(0.0);
+    return;
+  }
+  let h = P.sim.x;
+  var v = (fin.xyz - oldP.xyz) / h;
+  let speed = length(v);
+  if (speed > 32.0) { v = v * (32.0 / speed); }
+  pos[i] = vec4<f32>(fin.xyz, oldP.w);
+  vel[i] = vec4<f32>(v, 0.0);
+}
+
+fn mixU(h: u32, v: u32) -> u32 {
+  return (h ^ v) * 16777619u;
+}
+
+fn markTileAt(ti: u32) {
+  let word = ti >> 5u;
+  let bit = 1u << (ti & 31u);
+  let old = atomicOr(&giState.mask[word], bit);
+  if ((old & bit) == 0u) { atomicAdd(&giState.counters[0], 1u); }
+}
+
+fn markHalfRect(u: f32, v: f32, hu: f32, hv: f32, tileOffsetX: u32) {
+  let u0 = clamp(u - hu, 0.0, 1.0);
+  let u1 = clamp(u + hu, 0.0, 1.0);
+  let v0 = clamp(v - hv, 0.0, 1.0);
+  let v1 = clamp(v + hv, 0.0, 1.0);
+  let tx0 = min(u32(floor(u0 * 16.0)), 15u);
+  let tx1 = min(u32(floor(u1 * 16.0)), 15u);
+  let ty0 = min(u32(floor(v0 * 8.0)), 7u);
+  let ty1 = min(u32(floor(v1 * 8.0)), 7u);
+  for (var ty = ty0; ty <= ty1; ty = ty + 1u) {
+    for (var tx = tx0; tx <= tx1; tx = tx + 1u) {
+      markTileAt(ty * 32u + tileOffsetX + tx);
+    }
+  }
+}
+
+fn markFootprint(c: vec3<f32>) {
+  let halfW = P.room.x;
+  let wallZ = P.room.y;
+  let floorY = P.room.z;
+  let wallH = P.room.w;
+  let floorD = P.recv.x;
+  let wu = clamp((c.x + halfW) / (2.0 * halfW), 0.0, 1.0);
+  let wv = clamp(1.0 - (c.y - floorY) / wallH, 0.0, 1.0);
+  let rw = 0.50 + 0.15 * abs(c.z - wallZ);
+  markHalfRect(wu, wv, rw / (2.0 * halfW), rw / wallH, 0u);
+  let fu = clamp((c.x + halfW) / (2.0 * halfW), 0.0, 1.0);
+  let fv = clamp((c.z - wallZ) / floorD, 0.0, 1.0);
+  let rf = 0.50 + 0.13 * max(0.15, c.y - floorY);
+  markHalfRect(fu, fv, rf / (2.0 * halfW), rf / floorD, 16u);
+}
+
+@compute @workgroup_size(32)
+fn resetDirty(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x < ${DYN_TILE_MASK}u) { atomicStore(&giState.mask[gid.x], 0u); }
+  if (gid.x < 4u) { atomicStore(&giState.counters[gid.x], 0u); }
+}
+
+@compute @workgroup_size(64)
+fn markDirty(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let cols = u32(P.grid.x);
+  let rows = u32(P.grid.y);
+  let cellCount = cols * rows;
+  let idx = gid.x;
+  if (idx >= cellCount) { return; }
+  let cols1 = cols + 1u;
+  let c = idx % cols;
+  let r = idx / cols;
+  let i00 = r * cols1 + c;
+  let i10 = i00 + 1u;
+  let i01 = i00 + cols1;
+  let i11 = i01 + 1u;
+  let p00 = pos[i00].xyz;
+  let p10 = pos[i10].xyz;
+  let p01 = pos[i01].xyz;
+  let p11 = pos[i11].xyz;
+  let center = (p00 + p10 + p01 + p11) * 0.25;
+  let n = normalize(cross(p11 - p00, p10 - p01));
+  let qc = floor(center * 56.0 + 0.5);
+  let qn = floor(n * 16.0 + 0.5);
+  var hsh = 2166136261u ^ u32(P.gi.y);
+  hsh = mixU(hsh, bitcast<u32>(qc.x));
+  hsh = mixU(hsh, bitcast<u32>(qc.y));
+  hsh = mixU(hsh, bitcast<u32>(qc.z));
+  hsh = mixU(hsh, bitcast<u32>(qn.x));
+  hsh = mixU(hsh, bitcast<u32>(qn.y));
+  hsh = mixU(hsh, bitcast<u32>(qn.z));
+  if (hsh == 0u) { hsh = 1u; }
+  let cell = giState.cells[idx];
+  if (hsh != cell.hash) {
+    markFootprint(center);
+    if (cell.prevW > 0.5) { markFootprint(vec3<f32>(cell.prevX, cell.prevY, cell.prevZ)); }
+    giState.cells[idx].hash = hsh;
+    giState.cells[idx].prevX = center.x;
+    giState.cells[idx].prevY = center.y;
+    giState.cells[idx].prevZ = center.z;
+    giState.cells[idx].prevW = 1.0;
+    atomicAdd(&giState.counters[1], 1u);
+  }
+}
+`;
+      }
+
+      // ---------------------------------------------------------------------------
+      // Shared WGSL helper functions (pure; no bindings)
+      // ---------------------------------------------------------------------------
+      const WGSL_HELPERS = `
+const PI: f32 = 3.14159265359;
+const INV_PI: f32 = 0.31830988618;
+
+fn clothBase(uv: vec2<f32>) -> vec3<f32> {
+  let cTop = vec3<f32>(0.000, 0.34, 0.78);
+  let cMid = vec3<f32>(0.028, 0.070, 0.86);
+  let cBot = vec3<f32>(0.94, 0.022, 0.22);
+  var base = mix(cTop, cMid, smoothstep(0.0, 0.50, uv.y));
+  base = mix(base, cBot, smoothstep(0.44, 1.0, uv.y));
+  base = mix(base, base * vec3<f32>(1.03, 0.88, 1.02), 0.18 * uv.x);
+  return base;
+}
+
+fn keyTermCloth(N: vec3<f32>) -> f32 {
+  let L = normalize(P.keyLight.xyz);
+  let ndl = dot(N, L);
+  let wrap = clamp(ndl * 0.5 + 0.5, 0.0, 1.0);
+  let trans = max(-ndl, 0.0);
+  return max(ndl, 0.0) * 0.95 + wrap * wrap * 0.26 + trans * 0.40;
+}
+
+fn fillTermCloth(N: vec3<f32>) -> f32 {
+  let L = normalize(P.fillLight.xyz);
+  return 0.28 + 0.72 * clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
+}
+
+fn clothDirectE(N: vec3<f32>) -> vec3<f32> {
+  return P.keyColor.rgb * keyTermCloth(N) + P.fillColor.rgb * fillTermCloth(N);
+}
+
+fn hash12(p: vec2<f32>) -> f32 {
+  var p3 = fract(vec3<f32>(p.xyx) * 0.1031);
+  p3 = p3 + dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+fn valueNoise(p: vec2<f32>) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash12(i), hash12(i + vec2<f32>(1.0, 0.0)), u.x),
+    mix(hash12(i + vec2<f32>(0.0, 1.0)), hash12(i + vec2<f32>(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+
+fn wallAlbedo(world: vec3<f32>) -> vec3<f32> {
+  let p = world.xy;
+  let n = 0.045 * sin(p.x * 2.3 + 0.7) * sin(p.y * 2.9 - 1.1) + 0.025 * sin(p.x * 5.1 + p.y * 3.7);
+  var a = vec3<f32>(0.445, 0.435, 0.425) * (1.0 + n);
+  let seam = 1.0 - smoothstep(0.0, 0.022, abs(world.y - (P.room.z + 0.78)));
+  a *= 1.0 - 0.06 * seam;
+  return a;
+}
+
+fn floorAlbedo(world: vec3<f32>) -> vec3<f32> {
+  let p = world.xz;
+  let q = p / 0.72;
+  let f = fract(q);
+  let edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+  let seam = 1.0 - smoothstep(0.0, 0.028, edge);
+  let tileH = hash12(floor(q) * 1.37 + vec2<f32>(3.1, 7.7));
+  var a = vec3<f32>(0.325, 0.335, 0.365) * (0.93 + 0.11 * tileH);
+  a *= 1.0 - 0.13 * seam;
+  let grain = 0.032 * sin(p.x * 7.3 + p.y * 2.1) * sin(p.y * 6.7 - p.x * 1.9);
+  a *= 1.0 + grain;
+  return a;
+}
+
+fn receiverFromAtlas(uv: vec2<f32>) -> vec4<f32> {
+  let halfW = P.room.x;
+  let wallZ = P.room.y;
+  let floorY = P.room.z;
+  let wallH = P.room.w;
+  let floorD = P.recv.x;
+  if (uv.x < 0.5) {
+    let u = clamp(uv.x * 2.0, 0.0, 1.0);
+    let v = clamp(uv.y, 0.0, 1.0);
+    return vec4<f32>((u - 0.5) * 2.0 * halfW, (1.0 - v) * wallH + floorY, wallZ, 0.0);
+  }
+  let u = clamp((uv.x - 0.5) * 2.0, 0.0, 1.0);
+  let v = clamp(uv.y, 0.0, 1.0);
+  return vec4<f32>((u - 0.5) * 2.0 * halfW, floorY, wallZ + v * floorD, 1.0);
+}
+
+fn atlasUvWall(world: vec3<f32>) -> vec2<f32> {
+  let u = clamp((world.x + P.room.x) / (2.0 * P.room.x), 0.0, 1.0);
+  let v = clamp(1.0 - (world.y - P.room.z) / P.room.w, 0.0, 1.0);
+  return vec2<f32>(u * 0.5, v);
+}
+
+fn atlasUvFloor(world: vec3<f32>) -> vec2<f32> {
+  let u = clamp((world.x + P.room.x) / (2.0 * P.room.x), 0.0, 1.0);
+  let v = clamp((world.z - P.room.y) / P.recv.x, 0.0, 1.0);
+  return vec2<f32>(0.5 + u * 0.5, v);
+}
+
+fn tileIndexAtlas(uv: vec2<f32>) -> u32 {
+  let px = clamp(uv.x, 0.0, 0.9999) * 256.0;
+  let py = clamp(uv.y, 0.0, 0.9999) * 64.0;
+  return u32(floor(py / 8.0)) * 32u + u32(floor(px / 8.0));
+}
+
+fn tonemap(c: vec3<f32>) -> vec3<f32> {
+  return c * (1.0 + c * 0.12) / (1.0 + c * 0.62);
+}
+`;
+
+      // ---------------------------------------------------------------------------
+      // WGSL: photon splatting (instanced quads into receiver atlas)
+      // ---------------------------------------------------------------------------
+      function photonWGSL() {
+        return `
+${PARAMS_WGSL}
+${WGSL_HELPERS}
+@group(0) @binding(0) var<uniform> P: Params;
+@group(0) @binding(1) var<storage, read> positions: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> dirtyMask: array<u32, ${DYN_TILE_MASK}>;
+
+struct PhotonOut {
+  @builtin(position) clip: vec4<f32>,
+  @location(0) atlasUv: vec2<f32>,
+  @location(1) surfelPos: vec3<f32>,
+  @location(2) surfelN: vec3<f32>,
+  @location(3) radArea: vec3<f32>,
+  @location(4) res: vec4<f32>,
+  @location(5) geom: vec4<f32>,
+};
+
+@vertex
+fn vsPhoton(@builtin(vertex_index) vi: u32, @builtin(instance_index) inst: u32) -> PhotonOut {
+  let cols = u32(P.grid.x);
+  let rows = u32(P.grid.y);
+  let cols1 = cols + 1u;
+  let cellCount = cols * rows;
+  let perCell = ${PHOTON_SAMPLES * 2}u;
+  let cellIdx = min(inst / perCell, cellCount - 1u);
+  let rem = inst % perCell;
+  let sampleIdx = rem / 2u;
+  let targetFloor = (rem & 1u) == 1u;
+  let c = cellIdx % cols;
+  let r = cellIdx / cols;
+  let i00 = r * cols1 + c;
+  let i10 = i00 + 1u;
+  let i01 = i00 + cols1;
+  let i11 = i01 + 1u;
+  let p00 = positions[i00].xyz;
+  let p10 = positions[i10].xyz;
+  let p01 = positions[i01].xyz;
+  let p11 = positions[i11].xyz;
+  let n = normalize(cross(p11 - p00, p10 - p01));
+  let cellArea = 0.5 * length(cross(p10 - p00, p01 - p00)) + 0.5 * length(cross(p11 - p10, p01 - p11));
+  let photonArea = max(cellArea, 1e-5) / ${PHOTON_SAMPLES}.0;
+  var offs = array<vec2<f32>, 4>(
+    vec2<f32>(0.25, 0.25), vec2<f32>(0.75, 0.25),
+    vec2<f32>(0.25, 0.75), vec2<f32>(0.75, 0.75)
+  );
+  let seed = P.keyLight.w * 0.6180339 + f32(sampleIdx) * 0.381966 + f32(cellIdx) * 0.137;
+  let jit = vec2<f32>(fract(seed), fract(seed * 1.6180339)) - 0.5;
+  let so = clamp(offs[sampleIdx] + jit * 0.42, vec2<f32>(0.02), vec2<f32>(0.98));
+  let sPos =
+    (1.0 - so.x) * (1.0 - so.y) * p00 + so.x * (1.0 - so.y) * p10 +
+    (1.0 - so.x) * so.y * p01 + so.x * so.y * p11;
+  let cellUv = vec2<f32>(f32(c) + 0.5, f32(r) + 0.5) / vec2<f32>(P.grid.x, P.grid.y);
+  let albedo = clothBase(cellUv);
+  let Lo = albedo * clothDirectE(n) * INV_PI * 1.15;
+
+  let halfW = P.room.x;
+  let wallZ = P.room.y;
+  let floorY = P.room.z;
+  let wallH = P.room.w;
+  let floorD = P.recv.x;
+  let sig = 0.115 + 0.30 * sqrt(photonArea);
+  var center: vec2<f32>;
+  var uS: f32;
+  var vS: f32;
+  var sigmaWorld: f32;
+  if (!targetFloor) {
+    let u = clamp((sPos.x + halfW) / (2.0 * halfW), 0.0, 1.0);
+    let v = clamp(1.0 - (sPos.y - floorY) / wallH, 0.0, 1.0);
+    center = vec2<f32>(u * 0.5, v);
+    uS = 4.0 * halfW;
+    vS = wallH;
+    sigmaWorld = sig;
+  } else {
+    let u = clamp((sPos.x + halfW) / (2.0 * halfW), 0.0, 1.0);
+    let v = clamp((sPos.z - wallZ) / floorD, 0.0, 1.0);
+    center = vec2<f32>(0.5 + u * 0.5, v);
+    uS = 4.0 * halfW;
+    vS = floorD;
+    sigmaWorld = sig * 1.06;
+  }
+  let sigmaUV = vec2<f32>(sigmaWorld / uS, sigmaWorld / vS);
+  var corners = array<vec2<f32>, 6>(
+    vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(-1.0, 1.0),
+    vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0)
+  );
+  let uv = center + corners[vi] * sigmaUV * 2.35;
+  var o: PhotonOut;
+  o.clip = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
+  o.atlasUv = uv;
+  o.surfelPos = sPos;
+  o.surfelN = n;
+  o.radArea = Lo * photonArea;
+  o.res = vec4<f32>(center, sigmaUV);
+  o.geom = vec4<f32>(sigmaWorld, uS, vS, P.gi.z);
+  return o;
+}
+
+@fragment
+fn fsPhoton(in: PhotonOut) -> @location(0) vec4<f32> {
+  let duv = (in.atlasUv - in.res.xy) / in.res.zw;
+  let r2 = dot(duv, duv);
+  if (r2 > 5.3) { discard; }
+  let ti = tileIndexAtlas(in.atlasUv);
+  if (((dirtyMask[ti >> 5u] >> (ti & 31u)) & 1u) == 0u) { discard; }
+  let rec = receiverFromAtlas(in.atlasUv);
+  let isFloor = rec.w > 0.5;
+  let recPos = rec.xyz;
+  let recN = select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 1.0, 0.0), isFloor);
+  let d = recPos - in.surfelPos;
+  let dist2 = max(dot(d, d), 0.06);
+  let dir = d * inverseSqrt(dist2);
+  let cosS = abs(dot(in.surfelN, dir));
+  let cosR = max(dot(recN, -dir), 0.0);
+  let geom = cosS * cosR / dist2;
+  let kernel = exp(-0.5 * r2) / (2.0 * PI * in.geom.x * in.geom.x);
+  let wallBoost = select(3.1, 1.0, isFloor);
+  let e = in.radArea * geom * kernel * in.geom.w * wallBoost;
+  return vec4<f32>(min(e, vec3<f32>(8.0)), 1.0);
+}
+`;
+      }
+
+      // ---------------------------------------------------------------------------
+      // WGSL: tile-masked lightmap blur + history resolve
+      // ---------------------------------------------------------------------------
+      function blurWGSL() {
+        return `
+@group(0) @binding(0) var<storage, read> dirtyMask: array<u32, ${DYN_TILE_MASK}>;
+@group(0) @binding(1) var srcTex: texture_2d<f32>;
+@group(0) @binding(2) var dstTex: texture_storage_2d<rgba16float, write>;
+
+@compute @workgroup_size(8, 8)
+fn blur2D(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= 256u || gid.y >= 64u) { return; }
+  let ti = (gid.y / 8u) * 32u + (gid.x / 8u);
+  if (((dirtyMask[ti >> 5u] >> (ti & 31u)) & 1u) == 0u) { return; }
+  let x = i32(gid.x);
+  let y = i32(gid.y);
+  let halfStart = select(0, 128, x >= 128);
+  var w = array<f32, 5>(0.0625, 0.25, 0.375, 0.25, 0.0625);
+  var sum = vec3<f32>(0.0);
+  var wsum = 0.0;
+  for (var ky = -2; ky <= 2; ky = ky + 1) {
+    let sy = clamp(y + ky, 0, 63);
+    let wy = w[ky + 2];
+    for (var kx = -2; kx <= 2; kx = kx + 1) {
+      let sx = clamp(x + kx, halfStart, halfStart + 127);
+      let wt = wy * w[kx + 2];
+      sum = sum + textureLoad(srcTex, vec2<i32>(sx, sy), 0).rgb * wt;
+      wsum = wsum + wt;
+    }
+  }
+  textureStore(dstTex, vec2<i32>(x, y), vec4<f32>(max(sum / max(wsum, 1e-5), vec3<f32>(0.0)), 1.0));
+}
+`;
+      }
+
+      function resolveWGSL() {
+        return `
+@group(0) @binding(0) var<storage, read> dirtyMask: array<u32, ${DYN_TILE_MASK}>;
+@group(0) @binding(1) var histTex: texture_2d<f32>;
+@group(0) @binding(2) var newTex: texture_2d<f32>;
+@group(0) @binding(3) var outTex: texture_storage_2d<rgba16float, write>;
+
+@compute @workgroup_size(8, 8)
+fn resolveGI(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= 256u || gid.y >= 64u) { return; }
+  let p = vec2<i32>(gid.xy);
+  let ti = (gid.y / 8u) * 32u + (gid.x / 8u);
+  let dirty = ((dirtyMask[ti >> 5u] >> (ti & 31u)) & 1u) != 0u;
+  var c = textureLoad(histTex, p, 0).rgb;
+  if (dirty) { c = textureLoad(newTex, p, 0).rgb; }
+  textureStore(outTex, p, vec4<f32>(max(c, vec3<f32>(0.0)), 1.0));
+}
+`;
+      }
+
+      // ---------------------------------------------------------------------------
+      // WGSL: world-space irradiance probes (cloth + wall/floor bounce -> cloth GI)
+      // ---------------------------------------------------------------------------
+      function probeWGSL() {
+        return `
+${PARAMS_WGSL}
+${WGSL_HELPERS}
+@group(0) @binding(0) var<uniform> P: Params;
+@group(0) @binding(1) var<storage, read> positions: array<vec4<f32>>;
+@group(0) @binding(2) var giTex: texture_2d<f32>;
+@group(0) @binding(3) var giSamp: sampler;
+@group(0) @binding(4) var<storage, read> sampleCells: array<u32>;
+@group(0) @binding(5) var<storage, read_write> probesOut: array<vec4<f32>>;
+
+@compute @workgroup_size(32)
+fn updateProbes(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let idx = gid.x;
+  let nx = u32(P.probe.x);
+  let ny = u32(P.probe.y);
+  let nz = u32(P.probe.z);
+  if (idx >= nx * ny * nz) { return; }
+  let ix = idx % nx;
+  let iy = (idx / nx) % ny;
+  let iz = idx / (nx * ny);
+  let f = vec3<f32>(
+    f32(ix) / f32(max(nx - 1u, 1u)),
+    f32(iy) / f32(max(ny - 1u, 1u)),
+    f32(iz) / f32(max(nz - 1u, 1u))
+  );
+  let probePos = P.probeMin.xyz + f * P.probeSize.xyz;
+  let cols = u32(P.grid.x);
+  let rows = u32(P.grid.y);
+  let cols1 = cols + 1u;
+  let coverage = f32(cols * rows) / ${PROBE_SAMPLES}.0;
+  var E = vec3<f32>(0.0);
+
+  // Coarse cloth secondary emitters.
+  for (var k = 0u; k < ${PROBE_SAMPLES}u; k = k + 1u) {
+    let base = sampleCells[k];
+    let p00 = positions[base].xyz;
+    let p10 = positions[base + 1u].xyz;
+    let p01 = positions[base + cols1].xyz;
+    let p11 = positions[base + cols1 + 1u].xyz;
+    let c = (p00 + p10 + p01 + p11) * 0.25;
+    let n = normalize(cross(p11 - p00, p10 - p01));
+    let area = 0.5 * length(cross(p10 - p00, p01 - p00)) + 0.5 * length(cross(p11 - p10, p01 - p11));
+    let row = base / cols1;
+    let col = base % cols1;
+    let uv = vec2<f32>(f32(col) + 0.5, f32(row) + 0.5) / vec2<f32>(P.grid.x, P.grid.y);
+    let lo = clothBase(uv) * clothDirectE(n) * INV_PI * 1.15;
+    let d = probePos - c;
+    let d2 = dot(d, d) + 0.10;
+    let dir = d * inverseSqrt(d2);
+    E = E + lo * (abs(dot(n, dir)) * area * coverage / d2) * 0.5;
+  }
+
+  // Cached receiver radiance (direct + photon bounce), importance sampled 8x8 per surface.
+  let halfW = P.room.x;
+  let wallZ = P.room.y;
+  let floorY = P.room.z;
+  let wallH = P.room.w;
+  let floorD = P.recv.x;
+  let Lk = normalize(P.keyLight.xyz);
+  let Lf = normalize(P.fillLight.xyz);
+  let Nf = vec3<f32>(0.0, 1.0, 0.0);
+  let Nw = vec3<f32>(0.0, 0.0, 1.0);
+  let floorE = vec3<f32>(0.035, 0.04, 0.055) + P.keyColor.rgb * max(dot(Nf, Lk), 0.0) + P.fillColor.rgb * max(dot(Nf, Lf), 0.0);
+  let wallE = vec3<f32>(0.035, 0.04, 0.055) + P.keyColor.rgb * max(dot(Nw, Lk), 0.0) + P.fillColor.rgb * max(dot(Nw, Lf), 0.0);
+  let dAFloor = (2.0 * halfW * floorD) / 64.0;
+  let dAWall = (2.0 * halfW * wallH) / 64.0;
+  for (var k = 0u; k < 64u; k = k + 1u) {
+    let u = (f32(k % 8u) + 0.5) / 8.0;
+    let v = (f32(k / 8u) + 0.5) / 8.0;
+    let fPos = vec3<f32>((u - 0.5) * 2.0 * halfW, floorY, wallZ + v * floorD);
+    let fGI = textureSampleLevel(giTex, giSamp, vec2<f32>(0.5 + 0.5 * u, v), 0.0).rgb;
+    let LoF = floorAlbedo(fPos) * INV_PI * (floorE + fGI * P.gi.w);
+    let dF = probePos - fPos;
+    let dF2 = dot(dF, dF) + 0.14;
+    let dirF = dF * inverseSqrt(dF2);
+    E = E + LoF * (max(dot(Nf, dirF), 0.0) * dAFloor / dF2) * 0.5;
+
+    let wPos = vec3<f32>((u - 0.5) * 2.0 * halfW, floorY + (1.0 - v) * wallH, wallZ);
+    let wGI = textureSampleLevel(giTex, giSamp, vec2<f32>(0.5 * u, v), 0.0).rgb;
+    let LoW = wallAlbedo(wPos) * INV_PI * (wallE + wGI * P.gi.w);
+    let dW = probePos - wPos;
+    let dW2 = dot(dW, dW) + 0.14;
+    let dirW = dW * inverseSqrt(dW2);
+    E = E + LoW * (max(dot(Nw, dirW), 0.0) * dAWall / dW2) * 0.5;
+  }
+  probesOut[idx] = vec4<f32>(max(E * P.probe.w, vec3<f32>(0.0)), 1.0);
+}
+`;
+      }
+
+      // ---------------------------------------------------------------------------
+      // WGSL: final render (cloth, wall, floor, depth-only shadow caster)
+      // ---------------------------------------------------------------------------
+      function renderWGSL(srgb) {
+        const gammaLine = srgb ? '' : '  col = pow(max(col, vec3<f32>(0.0)), vec3<f32>(0.4545));';
+        return `
+${PARAMS_WGSL}
+${WGSL_HELPERS}
+@group(0) @binding(0) var<uniform> P: Params;
+@group(0) @binding(1) var<storage, read> positions: array<vec4<f32>>;
+@group(0) @binding(2) var shadowTex: texture_depth_2d;
+@group(0) @binding(3) var giTex: texture_2d<f32>;
+@group(0) @binding(4) var giSamp: sampler;
+@group(0) @binding(5) var<storage, read> probes: array<vec4<f32>>;
+
+fn probeAt(ix: u32, iy: u32, iz: u32) -> vec3<f32> {
+  let dims = vec3<u32>(P.probe.xyz);
+  return probes[(iz * dims.y + iy) * dims.x + ix].rgb;
+}
+
+fn sampleProbes(p: vec3<f32>) -> vec3<f32> {
+  let dims = vec3<u32>(P.probe.xyz);
+  let last = dims - vec3<u32>(1u);
+  let f = clamp((p - P.probeMin.xyz) / P.probeSize.xyz, vec3<f32>(0.0), vec3<f32>(1.0))
+        * vec3<f32>(f32(last.x), f32(last.y), f32(last.z));
+  let i0 = vec3<u32>(floor(f));
+  let i1 = min(i0 + vec3<u32>(1u), last);
+  let t = fract(f);
+  let c00 = mix(probeAt(i0.x, i0.y, i0.z), probeAt(i1.x, i0.y, i0.z), t.x);
+  let c10 = mix(probeAt(i0.x, i1.y, i0.z), probeAt(i1.x, i1.y, i0.z), t.x);
+  let c01 = mix(probeAt(i0.x, i0.y, i1.z), probeAt(i1.x, i0.y, i1.z), t.x);
+  let c11 = mix(probeAt(i0.x, i1.y, i1.z), probeAt(i1.x, i1.y, i1.z), t.x);
+  let c0 = mix(c00, c10, t.y);
+  let c1 = mix(c01, c11, t.y);
+  return mix(c0, c1, t.z);
+}
+
+fn shadowTap(uv: vec2<f32>, z: f32) -> f32 {
+  let size = ${SHADOW_SIZE}.0;
+  let tc = uv * size - 0.5;
+  let i0 = vec2<i32>(floor(tc));
+  let f = fract(tc);
+  let hi = vec2<i32>(i32(size) - 1);
+  let d00 = textureLoad(shadowTex, clamp(i0, vec2<i32>(0), hi), 0);
+  let d10 = textureLoad(shadowTex, clamp(i0 + vec2<i32>(1, 0), vec2<i32>(0), hi), 0);
+  let d01 = textureLoad(shadowTex, clamp(i0 + vec2<i32>(0, 1), vec2<i32>(0), hi), 0);
+  let d11 = textureLoad(shadowTex, clamp(i0 + vec2<i32>(1, 1), vec2<i32>(0), hi), 0);
+  let s00 = select(0.0, 1.0, z <= d00);
+  let s10 = select(0.0, 1.0, z <= d10);
+  let s01 = select(0.0, 1.0, z <= d01);
+  let s11 = select(0.0, 1.0, z <= d11);
+  return mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
+}
+
+fn shadowPCF(worldPos: vec3<f32>, offset: vec3<f32>, bias: f32) -> f32 {
+  let lp = P.lightVP * vec4<f32>(worldPos + offset, 1.0);
+  let uv = vec2<f32>(lp.x * 0.5 + 0.5, 0.5 - lp.y * 0.5);
+  if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0) { return 1.0; }
+  let z = lp.z - bias;
+  let t = vec2<f32>(0.85 / ${SHADOW_SIZE}.0, 0.85 / ${SHADOW_SIZE}.0);
+  return 0.5 * (shadowTap(uv + t, z) + shadowTap(uv - t, z));
+}
+
+fn quadCorner(vi: u32) -> vec2<f32> {
+  var c = array<vec2<f32>, 6>(
+    vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0),
+    vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0)
+  );
+  return c[vi];
+}
+
+struct ClothOut {
+  @builtin(position) clip: vec4<f32>,
+  @location(0) world: vec3<f32>,
+  @location(1) normal: vec3<f32>,
+  @location(2) uv: vec2<f32>,
+  @location(3) strain: f32,
+  @location(4) indirect: vec3<f32>,
+};
+
+@vertex
+fn vsCloth(@builtin(vertex_index) vid: u32) -> ClothOut {
+  let cols = u32(P.grid.x);
+  let rows = u32(P.grid.y);
+  let stride = cols + 1u;
+  let c = vid % stride;
+  let r = vid / stride;
+  let cl = select(c - 1u, c, c == 0u);
+  let cr = min(c + 1u, cols);
+  let ru = select(r - 1u, r, r == 0u);
+  let rd = min(r + 1u, rows);
+  let p = positions[vid].xyz;
+  let pL = positions[r * stride + cl].xyz;
+  let pR = positions[r * stride + cr].xyz;
+  let pU = positions[ru * stride + c].xyz;
+  let pD = positions[rd * stride + c].xyz;
+  let cell = P.grid.z / P.grid.x;
+  let strainH = length(pR - pL) / (cell * f32(cr - cl));
+  let strainV = length(pD - pU) / (cell * f32(rd - ru));
+  var o: ClothOut;
+  o.world = p;
+  o.normal = normalize(cross(pD - pU, pR - pL));
+  o.uv = vec2<f32>(f32(c) / P.grid.x, f32(r) / P.grid.y);
+  o.strain = 0.5 * (strainH + strainV);
+  o.clip = P.viewProj * vec4<f32>(p, 1.0);
+  var ind = vec3<f32>(0.0);
+  if (P.gi.x > 0.5) { ind = sampleProbes(p); }
+  o.indirect = ind;
+  return o;
+}
+
+@vertex
+fn vsShadow(@builtin(vertex_index) vid: u32) -> @builtin(position) vec4<f32> {
+  let p = positions[vid].xyz;
+  return P.lightVP * vec4<f32>(p, 1.0);
+}
+
+struct SurfaceOut {
+  @builtin(position) clip: vec4<f32>,
+  @location(0) world: vec3<f32>,
+  @location(1) normal: vec3<f32>,
+};
+
+@vertex
+fn vsWall(@builtin(vertex_index) vi: u32) -> SurfaceOut {
+  let q = quadCorner(vi);
+  let halfW = P.room.x;
+  let world = vec3<f32>(
+    mix(-halfW, halfW, q.x),
+    mix(P.room.z, P.room.z + P.room.w, q.y),
+    P.room.y
+  );
+  var o: SurfaceOut;
+  o.world = world;
+  o.normal = vec3<f32>(0.0, 0.0, 1.0);
+  o.clip = P.viewProj * vec4<f32>(world, 1.0);
+  return o;
+}
+
+@vertex
+fn vsFloor(@builtin(vertex_index) vi: u32) -> SurfaceOut {
+  let q = quadCorner(vi);
+  let halfW = P.room.x;
+  let world = vec3<f32>(
+    mix(-halfW, halfW, q.x),
+    P.room.z,
+    mix(P.room.y, P.room.y + P.recv.x, q.y)
+  );
+  var o: SurfaceOut;
+  o.world = world;
+  o.normal = vec3<f32>(0.0, 1.0, 0.0);
+  o.clip = P.viewProj * vec4<f32>(world, 1.0);
+  return o;
+}
+
+@fragment
+fn fsWall(in: SurfaceOut) -> @location(0) vec4<f32> {
+  let world = in.world;
+  let N = vec3<f32>(0.0, 0.0, 1.0);
+  let Lk = normalize(P.keyLight.xyz);
+  let Lf = normalize(P.fillLight.xyz);
+  let albedo = wallAlbedo(world);
+  let sh = mix(0.24, 1.0, shadowPCF(world, N * 0.03, 0.0014));
+  let ambient = vec3<f32>(0.055, 0.06, 0.08);
+  let E_direct = P.keyColor.rgb * max(dot(N, Lk), 0.0) * sh
+               + P.fillColor.rgb * max(dot(N, Lf), 0.0) + ambient;
+  var E_ind = vec3<f32>(0.0);
+  if (P.gi.x > 0.5) {
+    E_ind = textureSampleLevel(giTex, giSamp, atlasUvWall(world), 0.0).rgb * P.gi.w * 1.15;
+  }
+  var col = albedo * INV_PI * (E_direct + E_ind);
+  let seamAO = mix(0.80, 1.0, smoothstep(0.0, 0.30, world.y - P.room.z));
+  col = col * seamAO;
+  col = tonemap(col);
+${gammaLine}
+  return vec4<f32>(col, 1.0);
+}
+
+@fragment
+fn fsFloor(in: SurfaceOut) -> @location(0) vec4<f32> {
+  let world = in.world;
+  let N = vec3<f32>(0.0, 1.0, 0.0);
+  let Lk = normalize(P.keyLight.xyz);
+  let Lf = normalize(P.fillLight.xyz);
+  let albedo = floorAlbedo(world);
+  let sh = mix(0.24, 1.0, shadowPCF(world, N * 0.03, 0.0014));
+  let ambient = vec3<f32>(0.055, 0.06, 0.08);
+  let E_direct = P.keyColor.rgb * max(dot(N, Lk), 0.0) * sh
+               + P.fillColor.rgb * max(dot(N, Lf), 0.0) + ambient;
+  var E_ind = vec3<f32>(0.0);
+  if (P.gi.x > 0.5) {
+    E_ind = textureSampleLevel(giTex, giSamp, atlasUvFloor(world), 0.0).rgb * P.gi.w;
+  }
+  var col = albedo * INV_PI * (E_direct + E_ind);
+  let cornerAO = mix(0.72, 1.0, smoothstep(0.0, 0.36, world.z - P.room.y));
+  let sideAO = smoothstep(0.0, 0.5, P.room.x - abs(world.x)) * 0.25 + 0.75;
+  col = col * cornerAO * sideAO;
+  col = tonemap(col);
+${gammaLine}
+  return vec4<f32>(col, 1.0);
+}
+
+@fragment
+fn fsCloth(in: ClothOut) -> @location(0) vec4<f32> {
+  let world = in.world;
+  let V = normalize(P.camPosTime.xyz - world);
+  let geomN = normalize(in.normal);
+  var N = geomN;
+  if (dot(N, V) < 0.0) { N = -N; }
+  let Lk = normalize(P.keyLight.xyz);
+  let albedo = clothBase(in.uv);
+  let ambient = vec3<f32>(0.055, 0.06, 0.08);
+  let sh = mix(0.38, 1.0, shadowPCF(world, geomN * 0.02, 0.0018));
+  let E_key = P.keyColor.rgb * keyTermCloth(N) * sh;
+  let E_fill = P.fillColor.rgb * fillTermCloth(N);
+  let E_ind = ambient + in.indirect * P.gi.w;
+  var col = albedo * INV_PI * (E_key + E_fill + E_ind);
+
+  // Satin sheen + soft rim.
+  let H = normalize(Lk + V);
+  let shN = max(dot(N, H), 0.0);
+  let s2 = shN * shN;
+  let s4 = s2 * s2;
+  let s8 = s4 * s4;
+  let s16 = s8 * s8;
+  let spec = (s16 * s16 * s16) * (0.35 * sh);
+  let viewDot = max(dot(N, V), 0.0);
+  let rimBase = 1.0 - viewDot;
+  let rim = rimBase * rimBase * rimBase;
+  col = col + mix(albedo, vec3<f32>(1.0), 0.25) * spec * 0.85;
+  col = col + albedo * vec3<f32>(0.35, 0.62, 1.0) * rim * 0.16;
+
+  // Procedural mesh lines (antialiased).
+  let g = in.uv * vec2<f32>(P.grid.x, P.grid.y);
+  let fw = vec2<f32>(fwidth(g.x), fwidth(g.y));
+  let dx = abs(fract(g.x - 0.5) - 0.5) / max(fw.x, 1e-5);
+  let dy = abs(fract(g.y - 0.5) - 0.5) / max(fw.y, 1e-5);
+  let line = 1.0 - smoothstep(0.55, 1.45, min(dx, dy));
+  col = col * (1.0 + 0.26 * line) + albedo * 0.05 * line;
+
+  // Warm stretch feedback under fingers.
+  let stretch = max(in.strain - 1.0, 0.0);
+  let hot = smoothstep(0.035, 0.34, stretch);
+  col = col + vec3<f32>(0.75, 0.30, 0.10) * hot * 0.34;
+
+  col = tonemap(col);
+${gammaLine}
+  return vec4<f32>(col, 1.0);
+}
+`;
+      }
+
+      // ---------------------------------------------------------------------------
+      // Runtime state
+      // ---------------------------------------------------------------------------
+      let device = null, context = null, canvasFormat = '', renderFormat = '', srgbViewFormat = null;
+      let grid = null, room = null, lightVP = null;
+      let wgCount = 0, indexCount = 0, cellCount = 0, photonInstances = 0;
+      let uniformBuffer, posBuffer, velBuffer, posABuffer, posBBuffer, grabBuffer, linkBuffer, indexBuffer;
+      let probeCellsBuffer, probeBuffer, giStateBuffer;
+      let simLayout, simBindAB, simBindBA;
+      let simIntegrate, simSolve, simSolveCommit, simResetDirty, simMarkDirty;
+      let photonPipeline, photonBind;
+      let blurLayout, blurPipeline, blurBind, resolveLayout, resolveGI, probeLayout, probeUpdate;
+      let resolveAB, resolveBA, probeBindA, probeBindB;
+      let shadowPipeline, shadowLayout, shadowBind, renderLayout, wallPipeline, floorPipeline, clothPipeline, renderBindA, renderBindB;
+      let giSampler, giNewTex, giNewView, giATex, giAView, giBTex, giBView, blurBTex, blurBView;
+      let shadowTex, shadowView;
+      let depthTexture = null, depthView = null;
+      let giCurrentIsA = true;
+      let giEpoch = 1, epochDirty = true;
+      let hasTimestamps = false, querySet = null, tsResolve = null, tsRing = [], benchRead = null;
+      let mirror = null, mirrorRing = [], mirrorGen = 0, posBytes = 0;
+      let zeroVel = null, zeroGrabs = null;
+      let adapterInfo = null, featuresList = [];
+      let aspect = 1;
+      let resizeDirty = true;
+      let lastDpr = 0;
+      let paused = false, bounceOn = CONFIG.bounce, benchActive = false, collecting = false;
+      let simTime = 0, frameSeed = 0, totalFrames = 0, totalSubsteps = 0;
+      let lastComputeMs = null, lastShadowMs = null, lastGiMs = null, lastRenderMs = null, lastSubsteps = 0, lastDt = 0;
+      let rafScheduled = false, lastPresent = 0, nextPresentDue = 0, idle = false;
+      const FIXED_SCALE = CONFIG.qscale > 0 ? CONFIG.qscale : (CONFIG.quality === 'low' ? 0.72 : CONFIG.quality === 'high' ? 1.0 : 0);
+      let qualityScale = FIXED_SCALE || 1.0, qualityCooldown = 0, slowWindows = 0, fastWindows = 0;
+      const uniformData = new Float32Array(96);
+      const grabScratch = new Float32Array(4);
+      const grabZero = new Float32Array(4);
+      const perf = { frameDts: [], cpu: [], sim: [], shadow: [], gi: [], render: [], total: [], substeps: [] };
+      const hud = { frames: 0, fps: 0, gpu: [], last: 0, sum: 0 };
+
+      async function checkModule(module, label) {
+        const info = await module.getCompilationInfo();
+        const errors = info.messages.filter((m) => m.type === 'error');
+        if (errors.length) {
+          throw new Error(label + ' WGSL: ' + errors.map((m) => `line ${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
+        }
+        for (const m of info.messages) {
+          if (m.type === 'warning') console.warn(`[cloth] ${label} WGSL line ${m.lineNum}: ${m.message}`);
+        }
+      }
+
+      async function boot() {
+        if (!navigator.gpu) {
+          showFatal('WebGPU is required', 'Open this page in Safari 26 or later on macOS, iPhone, or iPad with WebGPU enabled.');
+          return false;
+        }
+        const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+        if (!adapter) {
+          showFatal('No GPU adapter found', 'Safari could not find a WebGPU-capable GPU adapter on this device.');
+          return false;
+        }
+        const info = adapter.info || {};
+        adapterInfo = {
+          vendor: info.vendor || '', architecture: info.architecture || '',
+          device: info.device || '', description: info.description || '',
+        };
+        featuresList = Array.from(adapter.features || []);
+        hasTimestamps = adapter.features.has('timestamp-query') && CONFIG.ts;
+
+        device = await adapter.requestDevice({ requiredFeatures: hasTimestamps ? ['timestamp-query'] : [] });
+        if (!hasTimestamps) document.body.classList.add('no-ts');
+        device.addEventListener('uncapturederror', (ev) => {
+          console.error('[cloth] WebGPU error: ' + ((ev.error && ev.error.message) || ev.error));
+        });
+        device.lost.then((lost) => {
+          if (lost.reason !== 'destroyed') showFatal('GPU device lost', lost.message || 'The graphics device was reset. Reload the page to continue.');
+        });
+
+        context = canvas.getContext('webgpu');
+        if (!context) {
+          showFatal('WebGPU canvas unavailable', 'Safari created the GPU device but could not create a WebGPU canvas context.');
+          return false;
+        }
+        canvasFormat = navigator.gpu.getPreferredCanvasFormat();
+        renderFormat = canvasFormat;
+        if (CONFIG.srgb && canvasFormat.endsWith('unorm')) {
+          const candidate = canvasFormat + '-srgb';
+          device.pushErrorScope('validation');
+          let viewOk = false;
+          try {
+            context.configure({ device, format: canvasFormat, alphaMode: 'opaque', viewFormats: [candidate] });
+            context.getCurrentTexture().createView({ format: candidate });
+            viewOk = true;
+          } catch (_) {
+            viewOk = false;
+          }
+          const viewErr = await device.popErrorScope();
+          if (viewOk && !viewErr) {
+            srgbViewFormat = candidate;
+            renderFormat = candidate;
+          } else {
+            srgbViewFormat = null;
+            renderFormat = canvasFormat;
+            context.configure({ device, format: canvasFormat, alphaMode: 'opaque' });
+            console.warn('[cloth] sRGB canvas view unavailable; using shader gamma.');
+          }
+        } else {
+          context.configure({ device, format: canvasFormat, alphaMode: 'opaque' });
+        }
+
+        grid = buildGrid(CONFIG);
+        room = buildRoom(grid);
+        lightVP = buildLightVP(grid, room.floorY, KEY_DIR);
+        const N = grid.N;
+        cellCount = grid.cellCount;
+        wgCount = Math.ceil(N / CONFIG.workgroup);
+        indexCount = grid.indices.length;
+        photonInstances = cellCount * PHOTON_SAMPLES * 2;
+        posBytes = N * 16;
+        const wg = CONFIG.workgroup;
+        const STORAGE = GPUBufferUsage.STORAGE;
+        const COPY_DST = GPUBufferUsage.COPY_DST;
+        const COPY_SRC = GPUBufferUsage.COPY_SRC;
+        const RO = { buffer: { type: 'read-only-storage' } };
+        const RW = { buffer: { type: 'storage' } };
+        const UNI = { buffer: { type: 'uniform' } };
+
+        // --- Buffers -------------------------------------------------------------
+        uniformBuffer = device.createBuffer({ label: 'params', size: 384, usage: GPUBufferUsage.UNIFORM | COPY_DST });
+        posBuffer = device.createBuffer({ label: 'pos', size: posBytes, usage: STORAGE | COPY_DST | COPY_SRC });
+        velBuffer = device.createBuffer({ label: 'vel', size: posBytes, usage: STORAGE | COPY_DST });
+        posABuffer = device.createBuffer({ label: 'posA', size: posBytes, usage: STORAGE | COPY_DST });
+        posBBuffer = device.createBuffer({ label: 'posB', size: posBytes, usage: STORAGE | COPY_DST });
+        grabBuffer = device.createBuffer({ label: 'grabs', size: posBytes, usage: STORAGE | COPY_DST });
+        linkBuffer = device.createBuffer({ label: 'links', size: grid.linkBytes, usage: STORAGE | COPY_DST });
+        indexBuffer = device.createBuffer({ label: 'indices', size: Math.max(16, grid.indices.byteLength), usage: GPUBufferUsage.INDEX | COPY_DST });
+        giStateBuffer = device.createBuffer({ label: 'giState', size: 48 + cellCount * 32, usage: STORAGE | COPY_DST | COPY_SRC });
+        probeCellsBuffer = device.createBuffer({ label: 'probeCells', size: PROBE_SAMPLES * 4, usage: STORAGE | COPY_DST });
+        probeBuffer = device.createBuffer({ label: 'probes', size: PROBE_COUNT * 16, usage: STORAGE | COPY_DST | COPY_SRC });
+
+        zeroVel = new Float32Array(N * 4);
+        zeroGrabs = new Float32Array(N * 4);
+        device.queue.writeBuffer(posBuffer, 0, grid.restPos);
+        device.queue.writeBuffer(velBuffer, 0, zeroVel);
+        device.queue.writeBuffer(posABuffer, 0, grid.restPos);
+        device.queue.writeBuffer(posBBuffer, 0, grid.restPos);
+        device.queue.writeBuffer(grabBuffer, 0, zeroGrabs);
+        device.queue.writeBuffer(linkBuffer, 0, grid.links);
+        device.queue.writeBuffer(indexBuffer, 0, grid.indices);
+        device.queue.writeBuffer(probeCellsBuffer, 0, grid.probeCells);
+        device.queue.writeBuffer(giStateBuffer, 0, new Uint32Array(12 + cellCount * 8));
+        device.queue.writeBuffer(probeBuffer, 0, new Float32Array(PROBE_COUNT * 4));
+
+        // --- Floors / receivers textures ----------------------------------------
+        const giUsage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING;
+        const mkTex = (label) => device.createTexture({ label, size: [ATLAS_W, ATLAS_H, 1], format: 'rgba16float', usage: giUsage });
+        giNewTex = mkTex('gi-new'); giNewView = giNewTex.createView();
+        giATex = mkTex('gi-a'); giAView = giATex.createView();
+        giBTex = mkTex('gi-b'); giBView = giBTex.createView();
+        blurBTex = mkTex('blur'); blurBView = blurBTex.createView();
+        giSampler = device.createSampler({ label: 'gi-sampler', magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+
+        shadowTex = device.createTexture({
+          label: 'shadow', size: [SHADOW_SIZE, SHADOW_SIZE, 1], format: 'depth32float',
+          usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+        });
+        shadowView = shadowTex.createView();
+
+        // Clear cached GI and scratch lightmaps to zero once.
+        {
+          const enc = device.createCommandEncoder({ label: 'clear-gi' });
+          for (const v of [giNewView, giAView, giBView, blurBView]) {
+            const pass = enc.beginRenderPass({
+              colorAttachments: [{ view: v, clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
+            });
+            pass.end();
+          }
+          device.queue.submit([enc.finish()]);
+        }
+
+        // --- Sim / dirty compute pipeline ---------------------------------------
+        const simModule = device.createShaderModule({ label: 'sim', code: simWGSL(wg) });
+        await checkModule(simModule, 'sim');
+        const simBGL = device.createBindGroupLayout({
+          label: 'sim-bgl',
+          entries: [
+            { binding: 0, visibility: GPUShaderStage.COMPUTE, ...UNI },
+            { binding: 1, visibility: GPUShaderStage.COMPUTE, ...RW },
+            { binding: 2, visibility: GPUShaderStage.COMPUTE, ...RW },
+            { binding: 3, visibility: GPUShaderStage.COMPUTE, ...RW },
+            { binding: 4, visibility: GPUShaderStage.COMPUTE, ...RW },
+            { binding: 5, visibility: GPUShaderStage.COMPUTE, ...RO },
+            { binding: 6, visibility: GPUShaderStage.COMPUTE, ...RO },
+            { binding: 7, visibility: GPUShaderStage.COMPUTE, ...RW },
+          ],
+        });
+        simLayout = device.createPipelineLayout({ label: 'sim-layout', bindGroupLayouts: [simBGL] });
+        const mkSimBG = (label, b3, b4) => device.createBindGroup({
+          label,
+          layout: simBGL,
+          entries: [
+            { binding: 0, resource: { buffer: uniformBuffer } },
+            { binding: 1, resource: { buffer: posBuffer } },
+            { binding: 2, resource: { buffer: velBuffer } },
+            { binding: 3, resource: { buffer: b3 } },
+            { binding: 4, resource: { buffer: b4 } },
+            { binding: 5, resource: { buffer: grabBuffer } },
+            { binding: 6, resource: { buffer: linkBuffer } },
+            { binding: 7, resource: { buffer: giStateBuffer } },
+          ],
+        });
+        simBindAB = mkSimBG('sim-AB', posABuffer, posBBuffer);
+        simBindBA = mkSimBG('sim-BA', posBBuffer, posABuffer);
+
+        // --- Photon pipeline -----------------------------------------------------
+        const photonModule = device.createShaderModule({ label: 'photon', code: photonWGSL() });
+        await checkModule(photonModule, 'photon');
+        const photonBGL = device.createBindGroupLayout({
+          label: 'photon-bgl',
+          entries: [
+            { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, ...UNI },
+            { binding: 1, visibility: GPUShaderStage.VERTEX, ...RO },
+            { binding: 2, visibility: GPUShaderStage.FRAGMENT, ...RO },
+          ],
+        });
+        const photonLayout = device.createPipelineLayout({ label: 'photon-layout', bindGroupLayouts: [photonBGL] });
+        photonBind = device.createBindGroup({
+          label: 'photon-bg', layout: photonBGL,
+          entries: [
+            { binding: 0, resource: { buffer: uniformBuffer } },
+            { binding: 1, resource: { buffer: posBuffer } },
+            { binding: 2, resource: { buffer: giStateBuffer } },
+          ],
+        });
+
+        // --- Blur / resolve compute ---------------------------------------------
+        const blurModule = device.createShaderModule({ label: 'blur', code: blurWGSL() });
+        const resolveModule = device.createShaderModule({ label: 'resolve', code: resolveWGSL() });
+        await checkModule(blurModule, 'blur');
+        await checkModule(resolveModule, 'resolve');
+        const blurBGL = device.createBindGroupLayout({
+          label: 'blur-bgl',
+          entries: [
+            { binding: 0, visibility: GPUShaderStage.COMPUTE, ...RO },
+            { binding: 1, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'float', viewDimension: '2d' } },
+            { binding: 2, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: 'write-only', format: 'rgba16float', viewDimension: '2d' } },
+          ],
+        });
+        blurLayout = device.createPipelineLayout({ label: 'blur-layout', bindGroupLayouts: [blurBGL] });
+        blurBind = device.createBindGroup({
+          label: 'blur-bg', layout: blurBGL,
+          entries: [
+            { binding: 0, resource: { buffer: giStateBuffer } },
+            { binding: 1, resource: giNewView },
+            { binding: 2, resource: blurBView },
+          ],
+        });
+
+        const resolveBGL = device.createBindGroupLayout({
+          label: 'resolve-bgl',
+          entries: [
+            { binding: 0, visibility: GPUShaderStage.COMPUTE, ...RO },
+            { binding: 1, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'float', viewDimension: '2d' } },
+            { binding: 2, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'float', viewDimension: '2d' } },
+            { binding: 3, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: 'write-only', format: 'rgba16float', viewDimension: '2d' } },
+          ],
+        });
+        resolveLayout = device.createPipelineLayout({ label: 'resolve-layout', bindGroupLayouts: [resolveBGL] });
+        const mkResolveBG = (label, hist, out) => device.createBindGroup({
+          label, layout: resolveBGL,
+          entries: [
+            { binding: 0, resource: { buffer: giStateBuffer } },
+            { binding: 1, resource: hist },
+            { binding: 2, resource: blurBView },
+            { binding: 3, resource: out },
+          ],
+        });
+        resolveAB = mkResolveBG('resolve-AB', giAView, giBView);
+        resolveBA = mkResolveBG('resolve-BA', giBView, giAView);
+
+        // --- Probe update compute ------------------------------------------------
+        const probeModule = device.createShaderModule({ label: 'probe', code: probeWGSL() });
+        await checkModule(probeModule, 'probe');
+        const probeBGL = device.createBindGroupLayout({
+          label: 'probe-bgl',
+          entries: [
+            { binding: 0, visibility: GPUShaderStage.COMPUTE, ...UNI },
+            { binding: 1, visibility: GPUShaderStage.COMPUTE, ...RO },
+            { binding: 2, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'float', viewDimension: '2d' } },
+            { binding: 3, visibility: GPUShaderStage.COMPUTE, sampler: { type: 'filtering' } },
+            { binding: 4, visibility: GPUShaderStage.COMPUTE, ...RO },
+            { binding: 5, visibility: GPUShaderStage.COMPUTE, ...RW },
+          ],
+        });
+        probeLayout = device.createPipelineLayout({ label: 'probe-layout', bindGroupLayouts: [probeBGL] });
+        const mkProbeBG = (label, giView) => device.createBindGroup({
+          label, layout: probeBGL,
+          entries: [
+            { binding: 0, resource: { buffer: uniformBuffer } },
+            { binding: 1, resource: { buffer: posBuffer } },
+            { binding: 2, resource: giView },
+            { binding: 3, resource: giSampler },
+            { binding: 4, resource: { buffer: probeCellsBuffer } },
+            { binding: 5, resource: { buffer: probeBuffer } },
+          ],
+        });
+        probeBindA = mkProbeBG('probe-A', giAView);
+        probeBindB = mkProbeBG('probe-B', giBView);
+
+        // --- Render pipelines ----------------------------------------------------
+        const renderModule = device.createShaderModule({ label: 'render', code: renderWGSL(!!srgbViewFormat) });
+        await checkModule(renderModule, 'render');
+        const renderBGL = device.createBindGroupLayout({
+          label: 'render-bgl',
+          entries: [
+            { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, ...UNI },
+            { binding: 1, visibility: GPUShaderStage.VERTEX, ...RO },
+            { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth', viewDimension: '2d' } },
+            { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float', viewDimension: '2d' } },
+            { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+            { binding: 5, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, ...RO },
+          ],
+        });
+        renderLayout = device.createPipelineLayout({ label: 'render-layout', bindGroupLayouts: [renderBGL] });
+        const mkRenderBG = (label, giView) => device.createBindGroup({
+          label, layout: renderBGL,
+          entries: [
+            { binding: 0, resource: { buffer: uniformBuffer } },
+            { binding: 1, resource: { buffer: posBuffer } },
+            { binding: 2, resource: shadowView },
+            { binding: 3, resource: giView },
+            { binding: 4, resource: giSampler },
+            { binding: 5, resource: { buffer: probeBuffer } },
+          ],
+        });
+        renderBindA = mkRenderBG('render-A', giAView);
+        renderBindB = mkRenderBG('render-B', giBView);
+
+        const shadowBGL = device.createBindGroupLayout({
+          label: 'shadow-bgl',
+          entries: [
+            { binding: 0, visibility: GPUShaderStage.VERTEX, ...UNI },
+            { binding: 1, visibility: GPUShaderStage.VERTEX, ...RO },
+          ],
+        });
+        shadowLayout = device.createPipelineLayout({ label: 'shadow-layout', bindGroupLayouts: [shadowBGL] });
+        shadowBind = device.createBindGroup({
+          label: 'shadow-bg',
+          layout: shadowBGL,
+          entries: [
+            { binding: 0, resource: { buffer: uniformBuffer } },
+            { binding: 1, resource: { buffer: posBuffer } },
+          ],
+        });
+
+        device.pushErrorScope('validation');
+        const mainDepth = { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' };
+        const clothVS = { module: renderModule, entryPoint: 'vsCloth' };
+        const [
+          cIntegrate, cSolve, cSolveCommit, cResetDirty, cMarkDirty,
+          pPhoton, pBlur, pResolve, pProbe,
+          pShadow, pWall, pFloor, pCloth,
+        ] = await Promise.all([
+          device.createComputePipelineAsync({ label: 'integrate', layout: simLayout, compute: { module: simModule, entryPoint: 'integrate' } }),
+          device.createComputePipelineAsync({ label: 'solve', layout: simLayout, compute: { module: simModule, entryPoint: 'solve' } }),
+          device.createComputePipelineAsync({ label: 'solveCommit', layout: simLayout, compute: { module: simModule, entryPoint: 'solveCommit' } }),
+          device.createComputePipelineAsync({ label: 'resetDirty', layout: simLayout, compute: { module: simModule, entryPoint: 'resetDirty' } }),
+          device.createComputePipelineAsync({ label: 'markDirty', layout: simLayout, compute: { module: simModule, entryPoint: 'markDirty' } }),
+          device.createRenderPipelineAsync({
+            label: 'photon', layout: photonLayout,
+            vertex: { module: photonModule, entryPoint: 'vsPhoton' },
+            fragment: {
+              module: photonModule, entryPoint: 'fsPhoton',
+              targets: [{ format: 'rgba16float', blend: { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' } } }],
+            },
+            primitive: { topology: 'triangle-list', cullMode: 'none' },
+          }),
+          device.createComputePipelineAsync({ label: 'blur2D', layout: blurLayout, compute: { module: blurModule, entryPoint: 'blur2D' } }),
+          device.createComputePipelineAsync({ label: 'resolveGI', layout: resolveLayout, compute: { module: resolveModule, entryPoint: 'resolveGI' } }),
+          device.createComputePipelineAsync({ label: 'updateProbes', layout: probeLayout, compute: { module: probeModule, entryPoint: 'updateProbes' } }),
+          device.createRenderPipelineAsync({
+            label: 'shadow', layout: shadowLayout,
+            vertex: { module: renderModule, entryPoint: 'vsShadow' },
+            primitive: { topology: 'triangle-list', cullMode: 'none' },
+            depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
+          }),
+          device.createRenderPipelineAsync({
+            label: 'wall', layout: renderLayout,
+            vertex: { module: renderModule, entryPoint: 'vsWall' },
+            fragment: { module: renderModule, entryPoint: 'fsWall', targets: [{ format: renderFormat }] },
+            primitive: { topology: 'triangle-list', cullMode: 'none' },
+            depthStencil: mainDepth,
+          }),
+          device.createRenderPipelineAsync({
+            label: 'floor', layout: renderLayout,
+            vertex: { module: renderModule, entryPoint: 'vsFloor' },
+            fragment: { module: renderModule, entryPoint: 'fsFloor', targets: [{ format: renderFormat }] },
+            primitive: { topology: 'triangle-list', cullMode: 'none' },
+            depthStencil: mainDepth,
+          }),
+          device.createRenderPipelineAsync({
+            label: 'cloth', layout: renderLayout,
+            vertex: clothVS,
+            fragment: { module: renderModule, entryPoint: 'fsCloth', targets: [{ format: renderFormat }] },
+            primitive: { topology: 'triangle-list', cullMode: 'none' },
+            depthStencil: mainDepth,
+          }),
+        ]);
+        const pipelineError = await device.popErrorScope();
+        if (pipelineError) throw new Error('Pipeline validation: ' + pipelineError.message);
+        simIntegrate = cIntegrate; simSolve = cSolve; simSolveCommit = cSolveCommit; simResetDirty = cResetDirty; simMarkDirty = cMarkDirty;
+        photonPipeline = pPhoton; blurPipeline = pBlur; resolveGI = pResolve; probeUpdate = pProbe;
+        shadowPipeline = pShadow; wallPipeline = pWall; floorPipeline = pFloor; clothPipeline = pCloth;
+
+        // --- Timestamp queries (optional) ---------------------------------------
+        if (hasTimestamps) {
+          querySet = device.createQuerySet({ label: 'frame-ts', type: 'timestamp', count: 10 });
+          tsResolve = device.createBuffer({ label: 'ts-resolve', size: 1280, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+          tsRing = Array.from({ length: 3 }, (_, i) => ({
+            buffer: device.createBuffer({ label: 'ts-read-' + i, size: 1280, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }),
+            busy: false, present: 0,
+          }));
+          benchRead = device.createBuffer({ label: 'bench-read', size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+        }
+
+        // --- CPU mirror for picking ---------------------------------------------
+        mirror = new Float32Array(grid.restPos);
+        mirrorRing = Array.from({ length: 3 }, (_, i) => ({
+          buffer: device.createBuffer({ label: 'mirror-read-' + i, size: posBytes, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }),
+          busy: false, gen: 0,
+        }));
+
+        resizeCanvas(true);
+        updateCamera();
+
+        api.info = {
+          adapter: adapterInfo,
+          features: featuresList,
+          timestamps: hasTimestamps,
+          config: { ...CONFIG },
+          grid: { cols: grid.cols, rows: grid.rows, particles: grid.N, triangles: indexCount / 3, cells: cellCount, photons: photonInstances, workgroups: wgCount },
+          room: { floorY: room.floorY, wallZ: room.wallZ, wallHeight: room.wallHeight, halfWidth: room.halfW },
+          canvas: { width: canvas.width, height: canvas.height, format: canvasFormat, viewFormat: renderFormat },
+        };
+        return true;
+      }
+
+      // ---------------------------------------------------------------------------
+      // Camera
+      // ---------------------------------------------------------------------------
+      const camera = {
+        yaw: -0.16, pitch: 0.10, distance: 6.0, fit: 6.0,
+        target: [0, -0.18, 0], eye: [0, 0, 6],
+        forward: [0, 0, -1], right: [1, 0, 0], up: [0, 1, 0],
+        viewProj: new Float32Array(16),
+        tanHalf: Math.tan(FOV / 2), userZoomed: false,
+      };
+
+      function fitDistance(aspectValue) {
+        const th = Math.tan(FOV / 2);
+        const byH = (grid.height * 1.82) / (2 * th);
+        const byW = (grid.width * 1.16) / (2 * th * Math.max(aspectValue, 0.2));
+        return Math.max(byH, byW);
+      }
+
+      function clampCamera() {
+        if (!grid) return;
+        camera.distance = clamp(camera.distance, camera.fit * 0.55, camera.fit * 1.85);
+        camera.yaw = clamp(camera.yaw, -0.62, 0.62);
+        camera.pitch = clamp(camera.pitch, -0.03, 0.50);
+      }
+
+      function resizeCanvas(force = false) {
+        if (!device || !grid) return;
+        const rect = canvas.getBoundingClientRect();
+        const cssW = Math.max(1, rect.width || window.innerWidth || 1);
+        const cssH = Math.max(1, rect.height || window.innerHeight || 1);
+        const rawDpr = window.devicePixelRatio || 1;
+        const dpr = Math.min(rawDpr, CONFIG.dprCap) * qualityScale;
+        lastDpr = dpr;
+        const w = Math.max(1, Math.round(cssW * dpr));
+        const h = Math.max(1, Math.round(cssH * dpr));
+        if (!force && w === canvas.width && h === canvas.height) {
+          resizeDirty = false;
+          return;
+        }
+        canvas.width = w;
+        canvas.height = h;
+        aspect = w / h;
+        if (depthTexture) depthTexture.destroy();
+        depthTexture = device.createTexture({
+          label: 'depth', size: [w, h, 1], format: 'depth24plus', usage: GPUTextureUsage.RENDER_ATTACHMENT,
+        });
+        depthView = depthTexture.createView();
+        camera.fit = fitDistance(aspect);
+        if (!camera.userZoomed) camera.distance = camera.fit;
+        clampCamera();
+        updateCamera();
+        resizeDirty = false;
+      }
+
+      function updateCamera() {
+        const { yaw, pitch, distance, target } = camera;
+        const cp = Math.cos(pitch), sp = Math.sin(pitch);
+        const cy = Math.cos(yaw), sy = Math.sin(yaw);
+        const ox = sy * cp, oy = sp, oz = cy * cp;
+        camera.eye[0] = target[0] + ox * distance;
+        camera.eye[1] = target[1] + oy * distance;
+        camera.eye[2] = target[2] + oz * distance;
+        camera.forward = [-ox, -oy, -oz];
+        camera.right = norm3(v3.cross(camera.forward, [0, 1, 0]));
+        camera.up = v3.cross(camera.right, camera.forward);
+        const view = mat4LookAt(camera.eye, target, [0, 1, 0]);
+        const proj = mat4Perspective(FOV, aspect, 0.1, 80);
+        camera.viewProj = mat4Mul(proj, view);
+      }
+
+      function recenterCamera() {
+        camera.yaw = -0.16;
+        camera.pitch = 0.10;
+        camera.target = [0, -0.18, 0];
+        camera.fit = grid ? fitDistance(aspect) : camera.fit;
+        camera.distance = camera.fit;
+        camera.userZoomed = false;
+        clampCamera();
+        updateCamera();
+      }
+
+      function orbitBy(dxPx, dyPx) {
+        if (dxPx === 0 && dyPx === 0) return;
+        camera.yaw = clamp(camera.yaw - dxPx * 0.0048, -0.62, 0.62);
+        camera.pitch = clamp(camera.pitch + dyPx * 0.0038, -0.03, 0.50);
+      }
+
+      function zoomBy(factor) {
+        if (!Number.isFinite(factor) || factor <= 0) return;
+        camera.distance = clamp(camera.distance / factor, camera.fit * 0.55, camera.fit * 1.85);
+        camera.userZoomed = true;
+      }
+
+      function pointerRay(clientX, clientY) {
+        const rect = canvas.getBoundingClientRect();
+        const nx = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+        const ny = 1 - ((clientY - rect.top) / Math.max(1, rect.height)) * 2;
+        const th = Math.tan(FOV / 2);
+        const dir = norm3([
+          camera.forward[0] + camera.right[0] * nx * aspect * th + camera.up[0] * ny * th,
+          camera.forward[1] + camera.right[1] * nx * aspect * th + camera.up[1] * ny * th,
+          camera.forward[2] + camera.right[2] * nx * aspect * th + camera.up[2] * ny * th,
+        ]);
+        return { origin: camera.eye, dir };
+      }
+
+      function projectToScreen(x, y, z) {
+        const rect = canvas.getBoundingClientRect();
+        const dx = x - camera.eye[0], dy = y - camera.eye[1], dz = z - camera.eye[2];
+        const zc = dx * camera.forward[0] + dy * camera.forward[1] + dz * camera.forward[2];
+        if (zc <= 0.1) return null;
+        const th = Math.tan(FOV / 2);
+        const nx = (dx * camera.right[0] + dy * camera.right[1] + dz * camera.right[2]) / (zc * th * aspect);
+        const ny = (dx * camera.up[0] + dy * camera.up[1] + dz * camera.up[2]) / (zc * th);
+        return {
+          x: rect.left + (nx * 0.5 + 0.5) * rect.width,
+          y: rect.top + (0.5 - ny * 0.5) * rect.height,
+          z: zc,
+        };
+      }
+
+      function intersectRayPlane(origin, dir, point, normal) {
+        const denom = v3.dot(dir, normal);
+        if (Math.abs(denom) < 1e-5) return null;
+        const t = v3.dot(v3.sub(point, origin), normal) / denom;
+        if (t <= 0.01 || t > 60) return null;
+        return [
+          clamp(origin[0] + dir[0] * t, -7, 7),
+          clamp(origin[1] + dir[1] * t, -7, 7),
+          clamp(origin[2] + dir[2] * t, -7, 7),
+        ];
+      }
+
+      // ---------------------------------------------------------------------------
+      // Multitouch input: every pointer grabs a particle or drives the camera
+      // ---------------------------------------------------------------------------
+      const pointers = new Map();
+      const cameraGesture = { count: 0, x: 0, y: 0, dist: 0 };
+
+      function pickVertex(clientX, clientY, pointerType) {
+        if (!mirror) return -1;
+        const radius = pointerType === 'mouse' ? 22 : 36;
+        let bestD = radius * radius;
+        let best = -1;
+        const taken = new Set();
+        for (const p of pointers.values()) if (p.mode === 'grab') taken.add(p.vertex);
+        for (let i = 0; i < grid.N; i++) {
+          if (grid.invMass[i] === 0 || taken.has(i)) continue;
+          const o = i * 4;
+          const s = projectToScreen(mirror[o], mirror[o + 1], mirror[o + 2]);
+          if (!s) continue;
+          const dx = s.x - clientX, dy = s.y - clientY;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < bestD) { bestD = d2; best = i; }
+        }
+        return best;
+      }
+
+      function zeroGrabGPU(vertex) {
+        if (!device) return;
+        device.queue.writeBuffer(grabBuffer, vertex * 16, grabZero);
+      }
+
+      function releasePointer(e) {
+        const p = pointers.get(e.pointerId);
+        if (!p) return;
+        if (p.mode === 'grab') zeroGrabGPU(p.vertex);
+        pointers.delete(e.pointerId);
+        if (pointers.size === 0) canvas.classList.remove('dragging');
+      }
+
+      function resetPointers() {
+        for (const p of pointers.values()) if (p.mode === 'grab') zeroGrabGPU(p.vertex);
+        pointers.clear();
+        cameraGesture.count = 0;
+        canvas.classList.remove('dragging');
+        if (device) device.queue.writeBuffer(grabBuffer, 0, zeroGrabs);
+      }
+
+      function onPointerDown(e) {
+        if (!device) return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        if (pointers.has(e.pointerId)) return;
+        e.preventDefault();
+        document.body.classList.toggle('touch', e.pointerType !== 'mouse');
+        const id = e.pointerId;
+        const x = e.clientX, y = e.clientY;
+        try { canvas.setPointerCapture(id); } catch (_) { /* synthetic events */ }
+        updateCamera();
+        const vertex = pickVertex(x, y, e.pointerType);
+        if (vertex >= 0) {
+          const o = vertex * 4;
+          pointers.set(id, {
+            id, type: e.pointerType, mode: 'grab', x, y, vertex,
+            planePoint: [mirror[o], mirror[o + 1], mirror[o + 2]],
+            planeNormal: [camera.forward[0], camera.forward[1], camera.forward[2]],
+            target: [mirror[o], mirror[o + 1], mirror[o + 2]],
+          });
+          if (paused) setPaused(false);
+        } else {
+          pointers.set(id, { id, type: e.pointerType, mode: 'camera', x, y });
+        }
+        canvas.classList.add('dragging');
+        wakeLoop();
+      }
+
+      function onPointerMove(e) {
+        const p = pointers.get(e.pointerId);
+        if (!p) return;
+        if (e.pointerType === 'mouse' && e.buttons === 0) { releasePointer(e); return; }
+        e.preventDefault();
+        p.x = e.clientX;
+        p.y = e.clientY;
+        wakeLoop();
+      }
+
+      function onPointerUp(e) {
+        if (!pointers.has(e.pointerId)) return;
+        releasePointer(e);
+        wakeLoop();
+      }
+
+      function updateCameraGestures() {
+        const cams = [];
+        for (const p of pointers.values()) if (p.mode === 'camera') cams.push(p);
+        const count = cams.length;
+        if (count === 0) { cameraGesture.count = 0; return; }
+        if (count === 1) {
+          const p = cams[0];
+          if (cameraGesture.count !== 1) {
+            cameraGesture.count = 1; cameraGesture.x = p.x; cameraGesture.y = p.y; cameraGesture.dist = 0;
+            return;
+          }
+          orbitBy(p.x - cameraGesture.x, p.y - cameraGesture.y);
+          cameraGesture.x = p.x; cameraGesture.y = p.y;
+          return;
+        }
+        const a = cams[0], b = cams[1];
+        const mx = (a.x + b.x) * 0.5, my = (a.y + b.y) * 0.5;
+        const dist = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+        if (cameraGesture.count !== count) {
+          cameraGesture.count = count; cameraGesture.x = mx; cameraGesture.y = my; cameraGesture.dist = dist;
+          return;
+        }
+        orbitBy(mx - cameraGesture.x, my - cameraGesture.y);
+        if (cameraGesture.dist > 0) {
+          const ratio = dist / cameraGesture.dist;
+          if (Math.abs(ratio - 1) > 1e-4) zoomBy(ratio);
+        }
+        cameraGesture.x = mx; cameraGesture.y = my; cameraGesture.dist = dist;
+      }
+
+      function updateGrabsGPU() {
+        for (const p of pointers.values()) {
+          if (p.mode !== 'grab') continue;
+          const ray = pointerRay(p.x, p.y);
+          const hit = intersectRayPlane(ray.origin, ray.dir, p.planePoint, p.planeNormal);
+          if (!hit) continue;
+          grabScratch[0] = hit[0]; grabScratch[1] = hit[1]; grabScratch[2] = hit[2]; grabScratch[3] = 1;
+          device.queue.writeBuffer(grabBuffer, p.vertex * 16, grabScratch);
+          p.target = hit;
+        }
+      }
+
+      function invalidateGI() {
+        giEpoch++;
+        epochDirty = true;
+      }
+
+      function setBounce(value, silent = false) {
+        const next = !!value;
+        if (bounceOn === next && !silent) return;
+        bounceOn = next;
+        document.body.classList.toggle('gi-off', !bounceOn);
+        btnBounce.classList.toggle('on', bounceOn);
+        btnBounce.setAttribute('aria-pressed', bounceOn ? 'true' : 'false');
+        btnBounce.setAttribute('aria-label', bounceOn ? 'Disable photon bounce' : 'Enable photon bounce');
+        if (bounceOn) invalidateGI();
+        wakeLoop();
+      }
+
+      function setPaused(value) {
+        paused = !!value;
+        document.body.classList.toggle('paused', paused);
+        btnPause.setAttribute('aria-label', paused ? 'Resume simulation' : 'Pause simulation');
+        btnPause.title = paused ? 'Resume (Space)' : 'Pause (Space)';
+        wakeLoop();
+      }
+
+      function resetSimulation() {
+        resetPointers();
+        if (!device || !grid) return;
+        device.queue.writeBuffer(posBuffer, 0, grid.restPos);
+        device.queue.writeBuffer(velBuffer, 0, zeroVel);
+        device.queue.writeBuffer(grabBuffer, 0, zeroGrabs);
+        mirror.set(grid.restPos);
+        mirrorGen++;
+        simTime = 0;
+        lastPresent = 0;
+        nextPresentDue = 0;
+        invalidateGI();
+      }
+
+      function resetAll() {
+        resetSimulation();
+        recenterCamera();
+        if (paused) setPaused(false);
+        wakeLoop();
+      }
+
+      function setupInput() {
+        canvas.addEventListener('pointerdown', onPointerDown, { passive: false });
+        window.addEventListener('pointermove', onPointerMove, { passive: false });
+        window.addEventListener('pointerup', onPointerUp, { passive: false });
+        window.addEventListener('pointercancel', onPointerUp, { passive: false });
+        canvas.addEventListener('lostpointercapture', (e) => { if (pointers.has(e.pointerId)) releasePointer(e); });
+        window.addEventListener('blur', resetPointers);
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) resetPointers();
+          else { lastPresent = 0; nextPresentDue = 0; resetHudWindow(); governorSince = performance.now(); wakeLoop(); }
+        });
+
+        canvas.addEventListener('wheel', (e) => {
+          e.preventDefault();
+          const raw = e.deltaMode === 1 ? e.deltaY * 18 : e.deltaY;
+          const delta = clamp(raw, -240, 240);
+          zoomBy(Math.exp(-delta * 0.0014));
+          wakeLoop();
+        }, { passive: false });
+        canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+        canvas.addEventListener('dblclick', (e) => e.preventDefault());
+        canvas.addEventListener('dragstart', (e) => e.preventDefault());
+        for (const name of ['gesturestart', 'gesturechange', 'gestureend']) {
+          document.addEventListener(name, (e) => e.preventDefault(), { passive: false });
+        }
+
+        btnBounce.addEventListener('click', () => setBounce(!bounceOn));
+        btnPause.addEventListener('click', () => setPaused(!paused));
+        btnReset.addEventListener('click', resetAll);
+        window.addEventListener('keydown', (e) => {
+          if (e.metaKey || e.ctrlKey || e.altKey) return;
+          const onButton = e.target && e.target.closest && e.target.closest('button');
+          if (e.code === 'Space') {
+            if (onButton) return;
+            e.preventDefault();
+            setPaused(!paused);
+          } else if (e.code === 'KeyR') {
+            e.preventDefault();
+            resetAll();
+          } else if (e.code === 'KeyG') {
+            e.preventDefault();
+            setBounce(!bounceOn);
+          }
+        });
+
+        let resizeTimer = 0;
+        const markResize = () => {
+          resizeDirty = true;
+          clearTimeout(resizeTimer);
+          resizeTimer = setTimeout(() => { resizeDirty = true; wakeLoop(); }, 220);
+          wakeLoop();
+        };
+        window.addEventListener('resize', markResize);
+        window.addEventListener('orientationchange', markResize);
+        if (window.visualViewport) window.visualViewport.addEventListener('resize', markResize);
+        if (window.ResizeObserver) new ResizeObserver(markResize).observe(canvas);
+      }
+
+      // ---------------------------------------------------------------------------
+      // Frame loop (variable delta time, adaptive substeps, dirty caches, pacing)
+      // ---------------------------------------------------------------------------
+      const api = { ready: null, info: null, hasWebGPU: !!navigator.gpu };
+      window.__cloth = api;
+      const round = (v, n = 3) => (Number.isFinite(v) ? Math.round(v * 10 ** n) / 10 ** n : v);
+      const mean = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      let dirtyFrame = true, lastTotalMs = null, shadowValid = false, giEveryCur = CONFIG.giEvery, giFrameCounter = 0, governorSince = 0;
+      let lastFlags = { aux: false, shadow: false, gi: false, render: true };
+
+      function writeUniforms(h, time, seed) {
+        uniformData.set(camera.viewProj, 0);
+        uniformData.set(lightVP, 16);
+        uniformData[32] = camera.eye[0]; uniformData[33] = camera.eye[1]; uniformData[34] = camera.eye[2]; uniformData[35] = time;
+        uniformData[36] = h; uniformData[37] = CONFIG.gravity; uniformData[38] = CONFIG.wind; uniformData[39] = CONFIG.damping;
+        uniformData[40] = grid.cols; uniformData[41] = grid.rows; uniformData[42] = grid.width; uniformData[43] = grid.height;
+        uniformData[44] = aspect; uniformData[45] = time; uniformData[46] = CONFIG.relax; uniformData[47] = 1;
+        uniformData[48] = KEY_DIR[0]; uniformData[49] = KEY_DIR[1]; uniformData[50] = KEY_DIR[2]; uniformData[51] = seed;
+        uniformData[52] = KEY_COLOR[0]; uniformData[53] = KEY_COLOR[1]; uniformData[54] = KEY_COLOR[2]; uniformData[55] = 0;
+        uniformData[56] = FILL_DIR[0]; uniformData[57] = FILL_DIR[1]; uniformData[58] = FILL_DIR[2]; uniformData[59] = 0;
+        uniformData[60] = FILL_COLOR[0]; uniformData[61] = FILL_COLOR[1]; uniformData[62] = FILL_COLOR[2]; uniformData[63] = 0;
+        uniformData[64] = room.halfW; uniformData[65] = room.wallZ; uniformData[66] = room.floorY; uniformData[67] = room.wallHeight;
+        uniformData[68] = room.floorDepth; uniformData[69] = 1 / SHADOW_SIZE; uniformData[70] = 0; uniformData[71] = 0;
+        uniformData[72] = ATLAS_W; uniformData[73] = ATLAS_H; uniformData[74] = TILES_X; uniformData[75] = TILES_Y;
+        uniformData[76] = bounceOn ? 1 : 0; uniformData[77] = giEpoch;
+        uniformData[78] = CONFIG.photonGain * CONFIG.giGain; uniformData[79] = CONFIG.giGain;
+        uniformData[80] = PROBE_NX; uniformData[81] = PROBE_NY; uniformData[82] = PROBE_NZ; uniformData[83] = CONFIG.probeGain * CONFIG.giGain;
+        uniformData[84] = room.probeMin[0]; uniformData[85] = room.probeMin[1]; uniformData[86] = room.probeMin[2]; uniformData[87] = 0;
+        uniformData[88] = room.probeSize[0]; uniformData[89] = room.probeSize[1]; uniformData[90] = room.probeSize[2]; uniformData[91] = 0;
+        device.queue.writeBuffer(uniformBuffer, 0, uniformData);
+      }
+
+      function encodeSimStep(pass) {
+        pass.setPipeline(simIntegrate);
+        pass.setBindGroup(0, simBindAB);
+        pass.dispatchWorkgroups(wgCount);
+        pass.setPipeline(simSolve);
+        for (let k = 0; k < CONFIG.iterations - 1; k++) {
+          pass.setBindGroup(0, (k & 1) === 0 ? simBindAB : simBindBA);
+          pass.dispatchWorkgroups(wgCount);
+        }
+        pass.setPipeline(simSolveCommit);
+        pass.setBindGroup(0, (CONFIG.iterations & 1) === 1 ? simBindAB : simBindBA);
+        pass.dispatchWorkgroups(wgCount);
+      }
+
+      function scheduleNext() {
+        if (rafScheduled) return;
+        rafScheduled = true;
+        requestAnimationFrame(tick);
+      }
+
+      function resetHudWindow() {
+        hud.last = 0;
+        hud.sum = 0;
+        hud.frames = 0;
+      }
+
+      function wakeLoop() {
+        if (!device) return;
+        dirtyFrame = true;
+        if (idle) {
+          idle = false;
+          lastPresent = 0;
+          nextPresentDue = 0;
+          resetHudWindow();
+          governorSince = performance.now();
+        }
+        if (!rafScheduled && !benchActive) scheduleNext();
+      }
+
+      function formatMs(v) { return v < 1 ? v.toFixed(2) : v.toFixed(1); }
+
+      function applyQualityScale(v) {
+        const next = clamp(v, 0.6, 1.0);
+        if (Math.abs(next - qualityScale) < 1e-4) return;
+        qualityScale = next;
+        resizeDirty = true;
+      }
+
+      function updateHud(now) {
+        if (hud.last > 0) hud.sum += now - hud.last;
+        hud.last = now;
+        hud.frames++;
+        if (hud.sum >= 500) {
+          hud.fps = Math.round((hud.frames * 1000) / hud.sum);
+          statFps.textContent = String(hud.fps);
+          const gpuAvg = mean(hud.gpu);
+          if (hasTimestamps && gpuAvg != null) statMs.textContent = formatMs(gpuAvg);
+          hud.sum = 0;
+          hud.frames = 0;
+
+          // Adaptive internal resolution governor (auto mode only).
+          if (FIXED_SCALE === 0 && !paused && !benchActive && now - governorSince > 2500) {
+            const overBudget = hud.fps < 54 || (gpuAvg != null && gpuAvg > 12.0);
+            const headroom = hud.fps >= 59 && (gpuAvg == null || gpuAvg < 7.5);
+            if (overBudget) { slowWindows++; fastWindows = 0; }
+            else if (headroom) { fastWindows++; slowWindows = 0; }
+            else { slowWindows = 0; fastWindows = 0; }
+            if (now >= qualityCooldown) {
+              if (slowWindows >= 2) {
+                if (qualityScale > 0.601) {
+                  applyQualityScale(Math.max(0.6, qualityScale - 0.15));
+                } else if (giEveryCur < 3) {
+                  giEveryCur += 1;
+                }
+                qualityCooldown = now + 1800;
+                slowWindows = 0; fastWindows = 0;
+              } else if (fastWindows >= 8 && (qualityScale < 0.999 || giEveryCur > 1)) {
+                if (giEveryCur > 1) giEveryCur = 1;
+                else applyQualityScale(Math.min(1.0, qualityScale + 0.10));
+                qualityCooldown = now + 2500;
+                slowWindows = 0; fastWindows = 0;
+              }
+            }
+          }
+        }
+      }
+
+      function resolveTimestampSlot(slot) {
+        const flags = slot.present;
+        let map;
+        try { map = slot.buffer.mapAsync(GPUMapMode.READ); } catch (_) { slot.busy = false; return; }
+        map.then(() => {
+          const q = new BigUint64Array(slot.buffer.getMappedRange(0, 1280));
+          const read = (k) => Number(q[k * 32 + 1] - q[k * 32]) / 1e6;
+          const simMs = flags[0] ? read(0) : null;
+          const shadowMs = flags[1] ? read(1) : null;
+          const giMs = (flags[2] || flags[3]) ? ((flags[2] ? read(2) : 0) + (flags[3] ? read(3) : 0)) : null;
+          const renderMs = flags[4] ? read(4) : null;
+          slot.buffer.unmap();
+          slot.busy = false;
+          lastComputeMs = simMs; lastShadowMs = shadowMs; lastGiMs = giMs; lastRenderMs = renderMs;
+          const total = (simMs || 0) + (shadowMs || 0) + (giMs || 0) + (renderMs || 0);
+          lastTotalMs = total;
+          hud.gpu.push(total);
+          if (hud.gpu.length > 24) hud.gpu.shift();
+          if (collecting) {
+            if (simMs != null) perf.sim.push(simMs);
+            if (shadowMs != null) perf.shadow.push(shadowMs);
+            if (giMs != null) perf.gi.push(giMs);
+            if (renderMs != null) perf.render.push(renderMs);
+            perf.total.push(total);
+          }
+        }).catch(() => { slot.busy = false; });
+      }
+
+      function resolveMirrorSlot(slot) {
+        let map;
+        try { map = slot.buffer.mapAsync(GPUMapMode.READ); } catch (_) { slot.busy = false; return; }
+        map.then(() => {
+          if (slot.gen === mirrorGen) mirror.set(new Float32Array(slot.buffer.getMappedRange(0, posBytes)));
+          slot.buffer.unmap();
+          slot.busy = false;
+        }).catch(() => { slot.busy = false; });
+      }
+
+      function tick(now) {
+        rafScheduled = false;
+        if (benchActive) return;
+        if (paused && pointers.size === 0 && !dirtyFrame && !epochDirty && !resizeDirty) {
+          idle = true;
+          resetHudWindow();
+          return;
+        }
+
+        // Presentation pacer: target fpsCap on high-refresh displays while physics
+        // still advances by the real elapsed time between presented frames.
+        const cap = CONFIG.fpsCap;
+        if (cap > 0) {
+          const interval = 1000 / cap;
+          if (lastPresent === 0) {
+            nextPresentDue = now + interval;
+          } else if (now + 1.5 < nextPresentDue) {
+            scheduleNext();
+            return;
+          } else {
+            nextPresentDue += interval;
+            if (nextPresentDue < now - interval * 0.5) nextPresentDue = now + interval;
+          }
+        }
+        const prevPresent = lastPresent;
+        lastPresent = now;
+
+        if (resizeDirty) resizeCanvas();
+        else {
+          const effDpr = Math.min(window.devicePixelRatio || 1, CONFIG.dprCap) * qualityScale;
+          if (Math.abs(effDpr - lastDpr) > 0.01) resizeDirty = true;
+        }
+        updateCameraGestures();
+        updateCamera();
+
+        // Variable delta time: no accumulator, no fixed physics step.
+        let dt = 0, substeps = 0, h = 1 / 120, simActive = false;
+        if (!paused) {
+          dt = prevPresent ? (now - prevPresent) / 1000 : 1 / 60;
+          if (CONFIG.testDt > 0) dt = CONFIG.testDt;
+          dt = clamp(dt, 0, MAX_DT);
+          if (dt > 1e-5) {
+            substeps = clamp(Math.ceil(dt / TARGET_SUB - 0.08), 1, MAX_SUBSTEPS);
+            h = dt / substeps;
+            simTime += dt;
+            simActive = true;
+            totalSubsteps += substeps;
+          }
+        }
+        let doGI = bounceOn && (simActive || epochDirty);
+        if (doGI && giEveryCur > 1) {
+          giFrameCounter++;
+          if (!(epochDirty || (giFrameCounter % giEveryCur) === 0)) doGI = false;
+        }
+        const doMark = doGI;
+        const shadowNeeded = simActive || epochDirty || !shadowValid;
+        if (doGI) frameSeed += 1;
+        const frameDtMs = prevPresent ? now - prevPresent : (1000 / 60);
+
+        writeUniforms(h, simTime, frameSeed);
+        updateGrabsGPU();
+
+        const cpuStart = performance.now();
+        const enc = device.createCommandEncoder();
+        // Timestamp sampling is throttled to 1/4 frames during normal playback
+        // (full sampling during measure/benchmark) to keep query readbacks cheap.
+        const sampleTs = hasTimestamps && (collecting || (totalFrames % 4 === 0));
+        const tsSlot = sampleTs ? (tsRing.find((s) => !s.busy) || null) : null;
+        const flags = [false, false, false, false, true];
+
+        // 1. Sim + dirty-tile hashing
+        if (simActive || doMark) {
+          flags[0] = true;
+          const cp = enc.beginComputePass(tsSlot ? { timestampWrites: { querySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : undefined);
+          if (doMark) {
+            cp.setPipeline(simResetDirty);
+            cp.setBindGroup(0, simBindAB);
+            cp.dispatchWorkgroups(1);
+          }
+          if (simActive) {
+            for (let s = 0; s < substeps; s++) encodeSimStep(cp);
+          }
+          if (doMark) {
+            cp.setPipeline(simMarkDirty);
+            cp.setBindGroup(0, simBindAB);
+            cp.dispatchWorkgroups(Math.ceil(cellCount / 64));
+          }
+          cp.end();
+        }
+
+        // 2. Shadow depth (cached while cloth is still)
+        if (shadowNeeded) {
+          flags[1] = true;
+          const spDesc = {
+            colorAttachments: [],
+            depthStencilAttachment: { view: shadowView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+          };
+          if (tsSlot) spDesc.timestampWrites = { querySet, beginningOfPassWriteIndex: 2, endOfPassWriteIndex: 3 };
+          const sp = enc.beginRenderPass(spDesc);
+          sp.setPipeline(shadowPipeline);
+          sp.setBindGroup(0, shadowBind);
+          sp.setIndexBuffer(indexBuffer, 'uint32');
+          sp.drawIndexed(indexCount);
+          sp.end();
+          shadowValid = true;
+        }
+
+        // 3. Photon splat + tile-masked blur/resolve + probe update
+        if (doGI) {
+          flags[2] = true;
+          flags[3] = true;
+          const ppDesc = {
+            colorAttachments: [{ view: giNewView, clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
+          };
+          if (tsSlot) ppDesc.timestampWrites = { querySet, beginningOfPassWriteIndex: 4, endOfPassWriteIndex: 5 };
+          const pp = enc.beginRenderPass(ppDesc);
+          pp.setPipeline(photonPipeline);
+          pp.setBindGroup(0, photonBind);
+          pp.draw(6, photonInstances);
+          pp.end();
+
+          const gpDesc = tsSlot ? { timestampWrites: { querySet, beginningOfPassWriteIndex: 6, endOfPassWriteIndex: 7 } } : undefined;
+          const gp = enc.beginComputePass(gpDesc);
+          gp.setPipeline(blurPipeline); gp.setBindGroup(0, blurBind); gp.dispatchWorkgroups(32, 8);
+          gp.setPipeline(resolveGI);
+          if (giCurrentIsA) { gp.setBindGroup(0, resolveAB); giCurrentIsA = false; }
+          else { gp.setBindGroup(0, resolveBA); giCurrentIsA = true; }
+          gp.dispatchWorkgroups(32, 8);
+          gp.setPipeline(probeUpdate);
+          gp.setBindGroup(0, giCurrentIsA ? probeBindA : probeBindB);
+          gp.dispatchWorkgroups(1);
+          gp.end();
+        }
+        epochDirty = false;
+
+        // 4. Final render (cached GI + shadow textures)
+        const rpDesc = {
+          colorAttachments: [{
+            view: context.getCurrentTexture().createView(srgbViewFormat ? { format: srgbViewFormat } : undefined),
+            clearValue: { r: 0.015, g: 0.018, b: 0.032, a: 1 },
+            loadOp: 'clear', storeOp: 'store',
+          }],
+          depthStencilAttachment: { view: depthView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        };
+        if (tsSlot) rpDesc.timestampWrites = { querySet, beginningOfPassWriteIndex: 8, endOfPassWriteIndex: 9 };
+        const rp = enc.beginRenderPass(rpDesc);
+        rp.setBindGroup(0, giCurrentIsA ? renderBindA : renderBindB);
+        rp.setPipeline(wallPipeline); rp.draw(6);
+        rp.setPipeline(floorPipeline); rp.draw(6);
+        rp.setPipeline(clothPipeline);
+        rp.setIndexBuffer(indexBuffer, 'uint32');
+        rp.drawIndexed(indexCount);
+        rp.end();
+
+        if (tsSlot) {
+          for (let k = 0; k < 5; k++) {
+            if (flags[k]) enc.resolveQuerySet(querySet, 2 * k, 2, tsResolve, k * 256);
+          }
+          enc.copyBufferToBuffer(tsResolve, 0, tsSlot.buffer, 0, 1280);
+          tsSlot.present = flags.slice();
+        }
+
+        let mSlot = null;
+        if (CONFIG.mirror) {
+          mSlot = mirrorRing.find((s) => !s.busy) || null;
+          if (mSlot) {
+            enc.copyBufferToBuffer(posBuffer, 0, mSlot.buffer, 0, posBytes);
+            mSlot.gen = mirrorGen;
+          }
+        }
+
+        device.queue.submit([enc.finish()]);
+        const cpuMs = performance.now() - cpuStart;
+        totalFrames++;
+        lastDt = dt; lastSubsteps = substeps;
+        lastFlags = { aux: flags[0], shadow: flags[1], gi: flags[2] || flags[3], render: true };
+
+        if (collecting) {
+          perf.frameDts.push(frameDtMs);
+          perf.cpu.push(cpuMs);
+          if (simActive) perf.substeps.push(substeps);
+        }
+        if (tsSlot) { tsSlot.busy = true; resolveTimestampSlot(tsSlot); }
+        if (mSlot) { mSlot.busy = true; resolveMirrorSlot(mSlot); }
+        updateHud(now);
+
+        dirtyFrame = false;
+        if (!paused || pointers.size > 0 || dirtyFrame || epochDirty || resizeDirty) {
+          scheduleNext();
+        } else {
+          idle = true;
+          resetHudWindow();
+        }
+      }
+
+      async function warmupFrame() {
+        const enc = device.createCommandEncoder({ label: 'warmup' });
+        writeUniforms(1 / 120, 0, 1);
+        device.queue.writeBuffer(posBuffer, 0, grid.restPos);
+        device.queue.writeBuffer(velBuffer, 0, zeroVel);
+        device.queue.writeBuffer(grabBuffer, 0, zeroGrabs);
+        const cp = enc.beginComputePass();
+        cp.setPipeline(simResetDirty); cp.setBindGroup(0, simBindAB); cp.dispatchWorkgroups(1);
+        encodeSimStep(cp);
+        encodeSimStep(cp);
+        cp.setPipeline(simMarkDirty); cp.setBindGroup(0, simBindAB); cp.dispatchWorkgroups(Math.ceil(cellCount / 64));
+        cp.end();
+
+        const sp = enc.beginRenderPass({
+          colorAttachments: [],
+          depthStencilAttachment: { view: shadowView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        });
+        sp.setPipeline(shadowPipeline); sp.setBindGroup(0, shadowBind); sp.setIndexBuffer(indexBuffer, 'uint32'); sp.drawIndexed(indexCount);
+        sp.end();
+        shadowValid = true;
+
+        if (bounceOn) {
+          const pp = enc.beginRenderPass({
+            colorAttachments: [{ view: giNewView, clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
+          });
+          pp.setPipeline(photonPipeline); pp.setBindGroup(0, photonBind); pp.draw(6, photonInstances);
+          pp.end();
+          const gp = enc.beginComputePass();
+          gp.setPipeline(blurPipeline); gp.setBindGroup(0, blurBind); gp.dispatchWorkgroups(32, 8);
+          gp.setPipeline(resolveGI);
+          if (giCurrentIsA) { gp.setBindGroup(0, resolveAB); giCurrentIsA = false; }
+          else { gp.setBindGroup(0, resolveBA); giCurrentIsA = true; }
+          gp.dispatchWorkgroups(32, 8);
+          gp.end();
+          const prob = enc.beginComputePass();
+          prob.setPipeline(probeUpdate);
+          prob.setBindGroup(0, giCurrentIsA ? probeBindA : probeBindB);
+          prob.dispatchWorkgroups(1);
+          prob.end();
+        }
+
+        const rp = enc.beginRenderPass({
+          colorAttachments: [{
+            view: context.getCurrentTexture().createView(srgbViewFormat ? { format: srgbViewFormat } : undefined),
+            clearValue: { r: 0.015, g: 0.018, b: 0.032, a: 1 },
+            loadOp: 'clear', storeOp: 'store',
+          }],
+          depthStencilAttachment: { view: depthView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        });
+        rp.setBindGroup(0, giCurrentIsA ? renderBindA : renderBindB);
+        rp.setPipeline(wallPipeline); rp.draw(6);
+        rp.setPipeline(floorPipeline); rp.draw(6);
+        rp.setPipeline(clothPipeline); rp.setIndexBuffer(indexBuffer, 'uint32'); rp.drawIndexed(indexCount);
+        rp.end();
+        device.queue.submit([enc.finish()]);
+        await device.queue.onSubmittedWorkDone();
+
+        device.queue.writeBuffer(posBuffer, 0, grid.restPos);
+        device.queue.writeBuffer(velBuffer, 0, zeroVel);
+        device.queue.writeBuffer(grabBuffer, 0, zeroGrabs);
+        mirror.set(grid.restPos);
+        mirrorGen++;
+        simTime = 0;
+        frameSeed = 1;
+        giEpoch++;
+        epochDirty = true;
+        shadowValid = true;
+      }
+
+      function startLoop() {
+        idle = false;
+        dirtyFrame = true;
+        lastPresent = 0;
+        nextPresentDue = 0;
+        resetHudWindow();
+        governorSince = performance.now();
+        scheduleNext();
+      }
+
+      // ---------------------------------------------------------------------------
+      // Measurement / benchmark API
+      // ---------------------------------------------------------------------------
+      function statSummary(arr) {
+        if (!arr.length) return null;
+        const sorted = arr.slice().sort((a, b) => a - b);
+        const sum = arr.reduce((a, b) => a + b, 0);
+        const pick = (p) => sorted[Math.min(sorted.length - 1, Math.floor(p * (sorted.length - 1)))];
+        return {
+          samples: arr.length,
+          mean: round(sum / arr.length, 3),
+          median: round(pick(0.5), 3),
+          p95: round(pick(0.95), 3),
+          min: round(sorted[0], 3),
+          max: round(sorted[sorted.length - 1], 3),
+        };
+      }
+
+      function summarizePerf(elapsedMs) {
+        const frames = statSummary(perf.frameDts);
+        const fps = frames && frames.mean > 0 ? round(1000 / frames.mean, 1) : 0;
+        const fpsP95 = frames && frames.p95 > 0 ? round(1000 / frames.p95, 1) : 0;
+        const total = statSummary(perf.total);
+        const sim = statSummary(perf.sim);
+        const shadow = statSummary(perf.shadow);
+        const gi = statSummary(perf.gi);
+        const render = statSummary(perf.render);
+        return {
+          elapsedMs: round(elapsedMs, 1),
+          frames: perf.frameDts.length,
+          fps,
+          fpsP95,
+          frameMs: frames,
+          cpuMs: statSummary(perf.cpu),
+          substeps: statSummary(perf.substeps),
+          timings: {
+            simMs: sim, shadowMs: shadow, giMs: gi, renderMs: render, totalMs: total,
+            gpuComputeMs: sim, gpuRenderMs: render,
+          },
+          gpuComputeMs: sim,
+          gpuRenderMs: render,
+          gpuTotalMs: total,
+          config: { ...CONFIG },
+          grid: { cols: grid.cols, rows: grid.rows, particles: grid.N },
+          viewport: { innerWidth: window.innerWidth, innerHeight: window.innerHeight, canvasWidth: canvas.width, canvasHeight: canvas.height, dpr: window.devicePixelRatio },
+          timestamps: hasTimestamps,
+        };
+      }
+
+      async function runMeasure(seconds = 3) {
+        const durMs = clamp(Number(seconds) || 3, 0.5, 30) * 1000;
+        wakeLoop();
+        await wait(200);
+        perf.frameDts.length = 0;
+        perf.cpu.length = 0;
+        perf.sim.length = 0;
+        perf.shadow.length = 0;
+        perf.gi.length = 0;
+        perf.render.length = 0;
+        perf.total.length = 0;
+        perf.substeps.length = 0;
+        collecting = true;
+        const t0 = performance.now();
+        await wait(durMs);
+        const elapsed = performance.now() - t0;
+        collecting = false;
+        return summarizePerf(elapsed);
+      }
+
+      async function runSimBench(opts = {}) {
+        const steps = clamp(Math.round(Number(opts.steps) || 600), 30, 1600);
+        const warmSteps = clamp(Math.round(Number(opts.warmupSteps) || 48), 6, 300);
+        benchActive = true;
+        try {
+          writeUniforms(1 / 120, 0, 1);
+          device.queue.writeBuffer(posBuffer, 0, grid.restPos);
+          device.queue.writeBuffer(velBuffer, 0, zeroVel);
+          device.queue.writeBuffer(grabBuffer, 0, zeroGrabs);
+          {
+            const enc = device.createCommandEncoder();
+            const pass = enc.beginComputePass();
+            for (let s = 0; s < warmSteps; s++) { encodeSimStep(pass); encodeSimStep(pass); }
+            pass.end();
+            device.queue.submit([enc.finish()]);
+            await device.queue.onSubmittedWorkDone();
+          }
+          device.queue.writeBuffer(posBuffer, 0, grid.restPos);
+          device.queue.writeBuffer(velBuffer, 0, zeroVel);
+          const useTs = hasTimestamps && !!benchRead;
+          const c0 = performance.now();
+          const enc = device.createCommandEncoder();
+          const passDesc = useTs ? { timestampWrites: { querySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : undefined;
+          const pass = enc.beginComputePass(passDesc);
+          for (let s = 0; s < steps; s++) { encodeSimStep(pass); encodeSimStep(pass); }
+          pass.end();
+          if (useTs) {
+            enc.resolveQuerySet(querySet, 0, 2, tsResolve, 0);
+            enc.copyBufferToBuffer(tsResolve, 0, benchRead, 0, 16);
+          }
+          const cb = enc.finish();
+          const encodeMs = performance.now() - c0;
+          const s0 = performance.now();
+          device.queue.submit([cb]);
+          const submitMs = performance.now() - s0;
+          let gpuMs = null;
+          if (useTs) {
+            await benchRead.mapAsync(GPUMapMode.READ);
+            const q = new BigUint64Array(benchRead.getMappedRange(0, 16));
+            gpuMs = Number(q[1] - q[0]) / 1e6;
+            benchRead.unmap();
+          }
+          await device.queue.onSubmittedWorkDone();
+          const wallMs = performance.now() - c0;
+          const totalSub = steps * 2;
+          return {
+            frames: steps,
+            substepsPerFrame: 2,
+            dtPerFrame: 1 / 60,
+            simSecondsPerFrame: 1 / 60,
+            gpuMsTotal: gpuMs == null ? null : round(gpuMs, 4),
+            gpuMsPerStep: gpuMs == null ? null : round(gpuMs / steps, 4),
+            gpuMsPerSubstep: gpuMs == null ? null : round(gpuMs / totalSub, 4),
+            stepsPerSecondGpu: gpuMs == null ? null : Math.round(steps / (gpuMs / 1000)),
+            wallMs: round(wallMs, 3),
+            wallMsPerStep: round(wallMs / steps, 4),
+            stepsPerSecondWall: Math.round(steps / (wallMs / 1000)),
+            encodeMs: round(encodeMs, 3),
+            submitMs: round(submitMs, 3),
+            config: { ...CONFIG },
+            grid: { cols: grid.cols, rows: grid.rows, particles: grid.N, workgroups: wgCount },
+            timestamps: hasTimestamps,
+          };
+        } finally {
+          benchActive = false;
+          device.queue.writeBuffer(posBuffer, 0, grid.restPos);
+          device.queue.writeBuffer(velBuffer, 0, zeroVel);
+          device.queue.writeBuffer(grabBuffer, 0, zeroGrabs);
+          mirror.set(grid.restPos);
+          mirrorGen++;
+          simTime = 0;
+          giEpoch++;
+          epochDirty = true;
+          shadowValid = false;
+          lastPresent = 0;
+          nextPresentDue = 0;
+          idle = false;
+          dirtyFrame = true;
+          wakeLoop();
+        }
+      }
+
+      async function readCacheStats() {
+        const buf = device.createBuffer({ size: 48, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+        const enc = device.createCommandEncoder();
+        enc.copyBufferToBuffer(giStateBuffer, 0, buf, 0, 48);
+        device.queue.submit([enc.finish()]);
+        await buf.mapAsync(GPUMapMode.READ);
+        const u = new Uint32Array(buf.getMappedRange(0, 48));
+        const vals = Array.from(u);
+        buf.unmap();
+        buf.destroy();
+        let pop = 0;
+        for (let i = 0; i < DYN_TILE_MASK; i++) {
+          let v = vals[i];
+          while (v) { v &= v - 1; pop++; }
+        }
+        return {
+          dirtyTiles: vals[8], dirtyCells: vals[9], maskDirtyTiles: pop, cellCount,
+          totalTiles: 256, lastFlags: { ...lastFlags }, bounceOn, idle, paused,
+        };
+      }
+
+      api.measure = async (seconds = 3) => {
+        await api.ready;
+        if (!device) throw new Error('WebGPU is not initialized');
+        return runMeasure(seconds);
+      };
+      api.benchmark = async (opts = {}) => {
+        await api.ready;
+        if (!device) throw new Error('WebGPU is not initialized');
+        return runSimBench(opts);
+      };
+      api.cacheStats = async () => {
+        await api.ready;
+        if (!device) throw new Error('WebGPU is not initialized');
+        return readCacheStats();
+      };
+      api.reset = () => { if (device) resetAll(); };
+      api.pause = (value) => { if (device) setPaused(value); };
+      api.setBounce = (value) => { if (device) setBounce(value); };
+      api.setQualityScale = (value) => { if (device) { applyQualityScale(Number(value) || 1); wakeLoop(); } };
+      api.recenter = () => { if (device) { recenterCamera(); wakeLoop(); } };
+      api.vertex = (i) => {
+        if (!mirror) return null;
+        return [mirror[i * 4], mirror[i * 4 + 1], mirror[i * 4 + 2]];
+      };
+      api.project = (i) => {
+        if (!mirror) return null;
+        const s = projectToScreen(mirror[i * 4], mirror[i * 4 + 1], mirror[i * 4 + 2]);
+        return s ? { x: s.x, y: s.y } : null;
+      };
+      api.stretch = () => {
+        if (!mirror || !grid) return null;
+        const c1 = grid.cols1, cell = grid.cell;
+        let sumH = 0, nH = 0, maxH = 0, minH = 9, sumV = 0, nV = 0, maxV = 0, minV = 9, sumY = 0, free = 0, maxZ = 0;
+        const len = (i, j) => {
+          const a = i * 4, b = j * 4;
+          const dx = mirror[a] - mirror[b], dy = mirror[a + 1] - mirror[b + 1], dz = mirror[a + 2] - mirror[b + 2];
+          return Math.sqrt(dx * dx + dy * dy + dz * dz) / cell;
+        };
+        for (let r = 1; r <= grid.rows; r++) {
+          for (let c = 0; c <= grid.cols; c++) {
+            const i = r * c1 + c;
+            sumY += mirror[i * 4 + 1];
+            maxZ = Math.max(maxZ, Math.abs(mirror[i * 4 + 2]));
+            free++;
+            if (c < grid.cols) { const d = len(i, i + 1); sumH += d; nH++; if (d > maxH) maxH = d; if (d < minH) minH = d; }
+            if (r < grid.rows) { const d = len(i, i + c1); sumV += d; nV++; if (d > maxV) maxV = d; if (d < minV) minV = d; }
+          }
+        }
+        return {
+          meanH: round(sumH / nH, 3), minH: round(minH, 3), maxH: round(maxH, 3),
+          meanV: round(sumV / nV, 3), minV: round(minV, 3), maxV: round(maxV, 3),
+          avgY: round(sumY / free, 3), maxAbsZ: round(maxZ, 3),
+        };
+      };
+      api.getState = () => ({
+        ready: !!device,
+        paused,
+        bounceOn,
+        idle,
+        timestamps: hasTimestamps,
+        time: round(simTime, 3),
+        frames: totalFrames,
+        fps: hud.fps,
+        dt: round(lastDt, 5),
+        substeps: lastSubsteps,
+        totalSubsteps,
+        simMs: lastComputeMs == null ? null : round(lastComputeMs, 4),
+        shadowMs: lastShadowMs == null ? null : round(lastShadowMs, 4),
+        giMs: lastGiMs == null ? null : round(lastGiMs, 4),
+        renderMs: lastRenderMs == null ? null : round(lastRenderMs, 4),
+        totalGpuMs: lastTotalMs == null ? null : round(lastTotalMs, 4),
+        lastFlags: { ...lastFlags },
+        giEpoch,
+        qualityScale: round(qualityScale, 3),
+        giEvery: giEveryCur,
+        canvas: { width: canvas.width, height: canvas.height },
+        pointers: Array.from(pointers.values()).map((p) => (
+          p.mode === 'grab'
+            ? { id: p.id, type: p.type, mode: p.mode, vertex: p.vertex, x: round(p.x, 1), y: round(p.y, 1), target: p.target.map((v) => round(v, 3)) }
+            : { id: p.id, type: p.type, mode: p.mode, x: round(p.x, 1), y: round(p.y, 1) }
+        )),
+        camera: {
+          yaw: round(camera.yaw, 4), pitch: round(camera.pitch, 4),
+          distance: round(camera.distance, 4), fit: round(camera.fit, 4),
+          userZoomed: camera.userZoomed,
+        },
+        grid: grid ? { cols: grid.cols, rows: grid.rows, particles: grid.N } : null,
+        config: { ...CONFIG },
+      });
+
+      api.ready = boot().then(async (ok) => {
+        if (!ok) return false;
+        setupInput();
+        await warmupFrame();
+        startLoop();
+        veil.classList.add('hidden');
+        document.body.classList.add('ready');
+        return true;
+      }).catch((err) => {
+        showFatal('Could not start the cloth', (err && err.message) || String(err));
+        return false;
+      });
+    })();
+
+  </script>
+</body>
+
+</html>
